@@ -268,6 +268,33 @@
             </elementProp>
           </HTTPSamplerProxy>
           <hashTree/>
+          <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="HTTP Request-body">
+            <stringProp name="HTTPSampler.path">/token/54165474678</stringProp>
+            <boolProp name="HTTPSampler.follow_redirects">true</boolProp>
+            <stringProp name="HTTPSampler.method">GET</stringProp>
+            <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+            <boolProp name="HTTPSampler.postBodyRaw">true</boolProp>
+            <elementProp name="HTTPsampler.Arguments" elementType="Arguments">
+              <collectionProp name="Arguments.arguments">
+                <elementProp name="" elementType="HTTPArgument">
+                  <boolProp name="HTTPArgument.always_encode">false</boolProp>
+                  <stringProp name="Argument.value">{&#xd;
+    &quot;data&quot;: {&#xd;
+        &quot;route&quot;: {&#xd;
+            &quot;relative_url&quot;: &quot;apple-iphone-17-pro-max.html&quot;,&#xd;
+            &quot;redirect_code&quot;: 0,&#xd;
+            &quot;type&quot;: &quot;PRODUCT&quot;,&#xd;
+            &quot;uid&quot;: &quot;NTI0MQ==&quot;,&#xd;
+            &quot;__typename&quot;: &quot;ConfigurableProduct&quot;&#xd;
+        }&#xd;
+    }&#xd;
+}</stringProp>
+                  <stringProp name="Argument.metadata">=</stringProp>
+                </elementProp>
+              </collectionProp>
+            </elementProp>
+          </HTTPSamplerProxy>
+          <hashTree/>
         </hashTree>
       </hashTree>
     </hashTree>
