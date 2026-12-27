@@ -111,7 +111,6 @@ public final class AggregateColumnsDialog {
             @Override public void actionPerformed(ActionEvent e) {
                 AggregateColumnConfig def = AggregateColumnConfig.defaultConfig();
                 colModel.loadFrom(def);
-                AggregateColumnConfig.saveActive(def);
                 if (callback != null) callback.onApply(def);
             }
         });
@@ -123,7 +122,6 @@ public final class AggregateColumnsDialog {
                 }
                 AggregateColumnConfig cfg = new AggregateColumnConfig(
                         new ArrayList<ColumnEntry>(colModel.entries), false);
-                AggregateColumnConfig.saveActive(cfg);
                 if (callback != null) callback.onApply(cfg);
                 dlg.dispose();
             }

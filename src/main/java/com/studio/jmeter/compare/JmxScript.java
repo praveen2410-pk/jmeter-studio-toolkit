@@ -49,6 +49,7 @@ public final class JmxScript {
     public static final class SamplerDef {
         public final int orderIndex;
         public final String name;
+        public final int threadGroupId;
         public final String threadGroup;
         public final String transaction;
         public final boolean hasExplicitTransaction;
@@ -66,13 +67,14 @@ public final class JmxScript {
         public final Map<String, String> headers;
         public final JMeterTreeNode treeNode;
 
-        SamplerDef(int orderIndex, String name, String threadGroup, String transaction,
+        SamplerDef(int orderIndex, String name, int threadGroupId, String threadGroup, String transaction,
                 boolean hasExplicitTransaction, String treePath, boolean enabled,
                 String method, String protocol, String domain, String port,
                 String rawPath, boolean postBodyRaw, String bodyRaw,
                 List<Param> params, Map<String, String> headers, JMeterTreeNode treeNode) {
             this.orderIndex = orderIndex;
             this.name = nn(name);
+            this.threadGroupId = threadGroupId;
             this.threadGroup = nn(threadGroup).isEmpty() ? "(Test Plan)" : threadGroup.trim();
             this.transaction = nn(transaction).isEmpty() ? "(No Transaction)" : transaction.trim();
             this.hasExplicitTransaction = hasExplicitTransaction;
@@ -106,20 +108,99 @@ public final class JmxScript {
     public final List<SamplerDef> samplers;
     public final Map<String, String> udv;
     public final List<String> threadGroups;
+    public final List<String> threadGroupFilters;
     public final List<String> transactions;
+    private final Map<Integer, String> tgFilterById;
 
     private JmxScript(String label, List<SamplerDef> samplers, Map<String, String> udv) {
         this.label = label;
         this.samplers = Collections.unmodifiableList(samplers);
         this.udv = Collections.unmodifiableMap(udv);
+
+        Map<String, List<Integer>> idsByLowerName = new LinkedHashMap<String, List<Integer>>();
+        for (SamplerDef s : samplers) {
+            String key = s.threadGroup.toLowerCase(java.util.Locale.ROOT);
+            List<Integer> ids = idsByLowerName.get(key);
+            if (ids == null) idsByLowerName.put(key, ids = new ArrayList<Integer>());
+            if (!ids.contains(s.threadGroupId)) ids.add(s.threadGroupId);
+        }
+        Map<Integer, String> filterMap = new LinkedHashMap<Integer, String>();
+        for (SamplerDef s : samplers) {
+            if (!filterMap.containsKey(s.threadGroupId)) {
+                List<Integer> ids = idsByLowerName.get(s.threadGroup.toLowerCase(java.util.Locale.ROOT));
+                if (ids != null && ids.size() > 1) {
+                    int occ = ids.indexOf(s.threadGroupId) + 1;
+                    filterMap.put(s.threadGroupId, s.threadGroup + " (#" + occ + ")");
+                } else {
+                    filterMap.put(s.threadGroupId, s.threadGroup);
+                }
+            }
+        }
+        this.tgFilterById = Collections.unmodifiableMap(filterMap);
+
         Set<String> tgs = new LinkedHashSet<String>();
+        Set<String> tgFilters = new LinkedHashSet<String>();
         Set<String> txs = new LinkedHashSet<String>();
         for (SamplerDef s : samplers) {
             tgs.add(s.threadGroup);
+            tgFilters.add(threadGroupFilterFor(s));
             txs.add(s.transaction);
         }
         this.threadGroups = Collections.unmodifiableList(new ArrayList<String>(tgs));
+        this.threadGroupFilters = Collections.unmodifiableList(new ArrayList<String>(tgFilters));
         this.transactions = Collections.unmodifiableList(new ArrayList<String>(txs));
+    }
+
+    /** Unique Thread Group filter label for a sampler (adds (#1), (#2) when same TG name repeats). */
+    public String threadGroupFilterFor(SamplerDef s) {
+        if (s == null) return "";
+        String f = tgFilterById.get(s.threadGroupId);
+        return f != null ? f : s.threadGroup;
+    }
+
+    private boolean matchesTgFilter(SamplerDef s, String filter) {
+        if (filter == null || filter.trim().isEmpty() || "All Thread Groups".equalsIgnoreCase(filter.trim())) {
+            return true;
+        }
+        String t = filter.trim();
+        return threadGroupFilterFor(s).equalsIgnoreCase(t) || s.threadGroup.equalsIgnoreCase(t);
+    }
+
+    /** Returns a sub-snapshot containing only samplers matching the given Thread Group and Transaction filters. */
+    public JmxScript subset(String threadGroup, String transaction) {
+        boolean allTg = threadGroup == null || threadGroup.trim().isEmpty()
+                || "All Thread Groups".equalsIgnoreCase(threadGroup.trim());
+        boolean allTx = transaction == null || transaction.trim().isEmpty()
+                || "All Transactions".equalsIgnoreCase(transaction.trim());
+        if (allTg && allTx) return this;
+        List<SamplerDef> filtered = new ArrayList<SamplerDef>();
+        for (SamplerDef s : samplers) {
+            if (!matchesTgFilter(s, threadGroup)) continue;
+            if (!allTx && !s.transaction.equalsIgnoreCase(transaction.trim())) continue;
+            filtered.add(s);
+        }
+        return new JmxScript(label, filtered, udv);
+    }
+
+    /** Returns distinct Transaction names appearing under the given Thread Group filter (all explicit Txs, plus outside label only if mixed). */
+    public List<String> transactionsForThreadGroup(String threadGroup) {
+        Set<String> explicitTxs = new LinkedHashSet<String>();
+        boolean hasOutside = false;
+        for (SamplerDef s : samplers) {
+            if (!matchesTgFilter(s, threadGroup)) continue;
+            if (s.hasExplicitTransaction) {
+                explicitTxs.add(s.transaction);
+            } else if (!"(No Transaction)".equals(s.transaction)) {
+                explicitTxs.add(s.transaction);
+            } else {
+                hasOutside = true;
+            }
+        }
+        List<String> out = new ArrayList<String>(explicitTxs);
+        if (hasOutside && !out.isEmpty()) {
+            out.add("(No Transaction)");
+        }
+        return Collections.unmodifiableList(out);
     }
 
     // ------------------------------------------------------------- open plan
@@ -133,7 +214,7 @@ public final class JmxScript {
         JMeterTreeNode root = (JMeterTreeNode) gp.getTreeModel().getRoot();
         List<SamplerDef> out = new ArrayList<SamplerDef>();
         Map<String, String> udv = new LinkedHashMap<String, String>();
-        walkTreeNode(root, "", "", "", false, new ScopeDefaults(), out, udv);
+        walkTreeNode(root, "", 0, new int[]{0}, "", "", false, new ScopeDefaults(), out, udv);
         return new JmxScript(label, out, udv);
     }
 
@@ -153,7 +234,8 @@ public final class JmxScript {
         }
     }
 
-    private static void walkTreeNode(JMeterTreeNode node, String prefix, String tgName, String txName,
+    private static void walkTreeNode(JMeterTreeNode node, String prefix, int tgId, int[] tgCounter,
+            String tgName, String txName,
             boolean hasExplicitTx, ScopeDefaults parentScope, List<SamplerDef> out, Map<String, String> udv) {
         if (node == null) return;
         TestElement te = node.getTestElement();
@@ -162,6 +244,7 @@ public final class JmxScript {
                 ? prefix
                 : (prefix.isEmpty() ? name : prefix + " > " + name);
 
+        int nextTgId = tgId;
         String nextTg = tgName;
         String nextTx = txName;
         boolean nextExplicitTx = hasExplicitTx;
@@ -170,6 +253,7 @@ public final class JmxScript {
             collectUdv(te, udv);
             String tc = nn(te.getPropertyAsString(TestElement.TEST_CLASS));
             if (isThreadGroupClass(tc)) {
+                nextTgId = ++tgCounter[0];
                 nextTg = name;
             } else if (isTransactionClass(tc)) {
                 nextTx = name;
@@ -187,19 +271,19 @@ public final class JmxScript {
             applyConfig(cte, scope);
         }
 
-        if (te instanceof Sampler && isHttpSampler(te)) {
+        if (te instanceof Sampler) {
             ScopeDefaults samplerScope = scope.copy();
             for (int i = 0; i < node.getChildCount(); i++) {
                 JMeterTreeNode ch = (JMeterTreeNode) node.getChildAt(i);
                 TestElement cte = ch.getTestElement();
                 if (cte != null && cte.isEnabled()) applyConfig(cte, samplerScope);
             }
-            out.add(buildSamplerFromElement(out.size(), te, nextTg, nextTx, nextExplicitTx, path, samplerScope, node));
+            out.add(buildSamplerFromElement(out.size(), te, nextTgId, nextTg, nextTx, nextExplicitTx, path, samplerScope, node));
             return;
         }
 
         for (int i = 0; i < node.getChildCount(); i++) {
-            walkTreeNode((JMeterTreeNode) node.getChildAt(i), path, nextTg, nextTx, nextExplicitTx, scope, out, udv);
+            walkTreeNode((JMeterTreeNode) node.getChildAt(i), path, nextTgId, tgCounter, nextTg, nextTx, nextExplicitTx, scope, out, udv);
         }
     }
 
@@ -277,13 +361,37 @@ public final class JmxScript {
         }
     }
 
-    private static SamplerDef buildSamplerFromElement(int idx, TestElement te, String tgName, String txName,
+    private static boolean isSamplerElement(String tag, String tc) {
+        if ("HTTPSamplerProxy".equals(tag) || "HTTPSampler".equals(tag) || tc.contains("HTTPSampler")) {
+            return true;
+        }
+        String check = (tag != null ? tag : "") + " " + (tc != null ? tc : "");
+        return check.endsWith("Sampler") || check.contains("DummySampler")
+                || tag.endsWith("Sampler") || tc.endsWith("Sampler") || tag.endsWith("SamplerProxy");
+    }
+
+    private static String samplerTypeLabel(String rawName) {
+        if (rawName == null || rawName.isEmpty()) return "SAMPLER";
+        if (rawName.contains("DummySampler")) return "DUMMY";
+        int dot = rawName.lastIndexOf('.');
+        String simple = dot >= 0 ? rawName.substring(dot + 1) : rawName;
+        return simple.isEmpty() ? "SAMPLER" : simple;
+    }
+
+    private static boolean isHttpSamplerXml(String tag, String tc) {
+        return "HTTPSamplerProxy".equals(tag) || "HTTPSampler".equals(tag) || (tc != null && tc.contains("HTTPSampler"));
+    }
+
+    private static SamplerDef buildSamplerFromElement(int idx, TestElement te, int tgId, String tgName, String txName,
             boolean hasExplicitTx, String path, ScopeDefaults scope, JMeterTreeNode node) {
+        boolean http = isHttpSampler(te);
         String protocol = firstNonEmpty(te.getPropertyAsString("HTTPSampler.protocol"), scope.protocol);
         String domain = firstNonEmpty(te.getPropertyAsString("HTTPSampler.domain"), scope.domain);
         String port = firstNonEmpty(te.getPropertyAsString("HTTPSampler.port"), scope.port);
-        String method = te.getPropertyAsString("HTTPSampler.method");
-        String rawPath = te.getPropertyAsString("HTTPSampler.path");
+        String method = http
+                ? te.getPropertyAsString("HTTPSampler.method")
+                : samplerTypeLabel(te.getClass().getName());
+        String rawPath = firstNonEmpty(te.getPropertyAsString("HTTPSampler.path"), te.getPropertyAsString("URL"));
         boolean postBodyRaw = te.getPropertyAsBoolean("HTTPSampler.postBodyRaw");
 
         List<Param> params = new ArrayList<Param>();
@@ -309,8 +417,11 @@ public final class JmxScript {
                 }
             }
         }
+        if (!http && bodyRaw.isEmpty()) {
+            bodyRaw = nn(te.getPropertyAsString("REQUEST_DATA"));
+        }
 
-        return new SamplerDef(idx, te.getName(), tgName, txName, hasExplicitTx, path, te.isEnabled(),
+        return new SamplerDef(idx, te.getName(), tgId, tgName, txName, hasExplicitTx, path, te.isEnabled(),
                 method, protocol, domain, port, rawPath, postBodyRaw, bodyRaw, params, scope.headers, node);
     }
 
@@ -334,12 +445,13 @@ public final class JmxScript {
         Map<String, String> udv = new LinkedHashMap<String, String>();
         Element topHashTree = firstChildElement(root, "hashTree");
         if (topHashTree != null) {
-            walkHashTree(topHashTree, "", "", "", false, new ScopeDefaults(), out, udv);
+            walkHashTree(topHashTree, "", 0, new int[]{0}, "", "", false, new ScopeDefaults(), out, udv);
         }
         return new JmxScript(file.getName(), out, udv);
     }
 
-    private static void walkHashTree(Element hashTree, String prefix, String tgName, String txName,
+    private static void walkHashTree(Element hashTree, String prefix, int tgId, int[] tgCounter,
+            String tgName, String txName,
             boolean hasExplicitTx, ScopeDefaults parentScope, List<SamplerDef> out, Map<String, String> udv) {
         List<Element> children = childElements(hashTree);
         ScopeDefaults scope = parentScope.copy();
@@ -365,7 +477,7 @@ public final class JmxScript {
             String name = el.getAttribute("testname");
             String path = prefix.isEmpty() ? name : (name.isEmpty() ? prefix : prefix + " > " + name);
 
-            if ("HTTPSamplerProxy".equals(tag) || "HTTPSampler".equals(tag) || tc.contains("HTTPSampler")) {
+            if (isSamplerElement(tag, tc)) {
                 ScopeDefaults samplerScope = scope.copy();
                 if (subTree != null) {
                     for (Element ch : childElements(subTree)) {
@@ -374,13 +486,15 @@ public final class JmxScript {
                         }
                     }
                 }
-                out.add(buildSamplerFromXml(out.size(), el, tgName, txName, hasExplicitTx, path, samplerScope));
+                out.add(buildSamplerFromXml(out.size(), el, tgId, tgName, txName, hasExplicitTx, path, samplerScope));
             } else if (subTree != null) {
+                int nextTgId = tgId;
                 String nextTg = tgName;
                 String nextTx = txName;
                 boolean nextExplicitTx = hasExplicitTx;
                 if ("ThreadGroup".equals(tag) || "SetupThreadGroup".equals(tag) || "PostThreadGroup".equals(tag)
                         || isThreadGroupClass(tc)) {
+                    nextTgId = ++tgCounter[0];
                     nextTg = name;
                 } else if ("TransactionController".equals(tag) || isTransactionClass(tc)) {
                     nextTx = name;
@@ -389,7 +503,7 @@ public final class JmxScript {
                         && !"RecordingController".equals(tag) && !"LoopController".equals(tag)) {
                     nextTx = name;
                 }
-                walkHashTree(subTree, path, nextTg, nextTx, nextExplicitTx, scope, out, udv);
+                walkHashTree(subTree, path, nextTgId, tgCounter, nextTg, nextTx, nextExplicitTx, scope, out, udv);
             }
         }
     }
@@ -438,15 +552,19 @@ public final class JmxScript {
         }
     }
 
-    private static SamplerDef buildSamplerFromXml(int idx, Element el, String tgName, String txName,
+    private static SamplerDef buildSamplerFromXml(int idx, Element el, int tgId, String tgName, String txName,
             boolean hasExplicitTx, String path, ScopeDefaults scope) {
+        String tag = el.getTagName();
+        String tc = el.getAttribute("testclass");
+        boolean http = isHttpSamplerXml(tag, tc);
         String name = el.getAttribute("testname");
-        boolean enabled = !"false".equalsIgnoreCase(el.getAttribute("enabled"));
         String protocol = firstNonEmpty(prop(el, "HTTPSampler.protocol"), scope.protocol);
         String domain = firstNonEmpty(prop(el, "HTTPSampler.domain"), scope.domain);
         String port = firstNonEmpty(prop(el, "HTTPSampler.port"), scope.port);
-        String method = prop(el, "HTTPSampler.method");
-        String rawPath = prop(el, "HTTPSampler.path");
+        String method = http
+                ? prop(el, "HTTPSampler.method")
+                : samplerTypeLabel(tag.isEmpty() ? tc : tag);
+        String rawPath = firstNonEmpty(prop(el, "HTTPSampler.path"), prop(el, "URL"));
         boolean postBodyRaw = "true".equalsIgnoreCase(prop(el, "HTTPSampler.postBodyRaw"));
 
         List<Param> params = new ArrayList<Param>();
@@ -468,8 +586,12 @@ public final class JmxScript {
                 }
             }
         }
+        if (!http && bodyRaw.isEmpty()) {
+            bodyRaw = prop(el, "REQUEST_DATA");
+        }
 
-        return new SamplerDef(idx, name, tgName, txName, hasExplicitTx, path, enabled,
+        boolean enabled = !"false".equalsIgnoreCase(el.getAttribute("enabled"));
+        return new SamplerDef(idx, name, tgId, tgName, txName, hasExplicitTx, path, enabled,
                 method, protocol, domain, port, rawPath, postBodyRaw, bodyRaw, params, scope.headers, null);
     }
 

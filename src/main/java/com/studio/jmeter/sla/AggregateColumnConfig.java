@@ -8,6 +8,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.prefs.Preferences;
 import org.apache.jmeter.samplers.SampleEvent;
+import org.apache.jmeter.testelement.TestElement;
 import org.apache.jmeter.util.JMeterUtils;
 
 /**
@@ -30,6 +31,8 @@ public final class AggregateColumnConfig {
     public static final String COL_SENT_KB = "sent_kb";
     public static final String COL_SUCCESS_COUNT = "success_count";
     public static final String COL_FAIL_COUNT = "fail_count";
+
+    public static final String PROP_CUSTOM_COLUMNS = "Studio.customColumns";
 
     private static final String PREF_ROOT = "com/studio/jmeter/sla/columns";
     private static final String KEY_ACTIVE = "active.config";
@@ -244,6 +247,26 @@ public final class AggregateColumnConfig {
             list.add(missing);
         }
         return new AggregateColumnConfig(list, syncSampleVars);
+    }
+
+    public static AggregateColumnConfig loadForElement(TestElement el) {
+        if (el == null) return defaultConfig();
+        String raw = el.getPropertyAsString(PROP_CUSTOM_COLUMNS, "");
+        return raw == null || raw.trim().isEmpty() ? defaultConfig() : deserialize(raw, false);
+    }
+
+    public static boolean saveForElement(TestElement el, AggregateColumnConfig cfg) {
+        if (el == null || cfg == null) return false;
+        String prev = el.getPropertyAsString(PROP_CUSTOM_COLUMNS, "");
+        if (cfg.isCustomized()) {
+            String next = serialize(cfg);
+            if (next.equals(prev)) return false;
+            el.setProperty(PROP_CUSTOM_COLUMNS, next);
+            return true;
+        }
+        if (prev == null || prev.isEmpty()) return false;
+        el.removeProperty(PROP_CUSTOM_COLUMNS);
+        return true;
     }
 
     public static AggregateColumnConfig loadActive() {

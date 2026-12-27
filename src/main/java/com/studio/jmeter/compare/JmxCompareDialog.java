@@ -1,16 +1,17 @@
 package com.studio.jmeter.compare;
 
-import com.studio.jmeter.beautify.Beautifier;
-import com.studio.jmeter.compare.JmxCompare.ChangeDetail;
-import com.studio.jmeter.compare.JmxCompare.ChangeKind;
 import com.studio.jmeter.compare.JmxCompare.CompareResult;
 import com.studio.jmeter.compare.JmxCompare.Options;
 import com.studio.jmeter.compare.JmxCompare.SamplerDiff;
 import com.studio.jmeter.compare.JmxCompare.Status;
+import com.studio.jmeter.compare.JmxDiffBuilder.DiffRow;
+import com.studio.jmeter.compare.JmxDiffBuilder.LineHighlight;
+import com.studio.jmeter.compare.JmxDiffBuilder.PairDiff;
+import com.studio.jmeter.compare.JmxMerger.ApplyOptions;
 import com.studio.jmeter.compare.JmxMerger.CorrelationDictionary;
 import com.studio.jmeter.compare.JmxMerger.MergeReport;
-import com.studio.jmeter.compare.JmxScript.Param;
 import com.studio.jmeter.compare.JmxScript.SamplerDef;
+import com.studio.jmeter.ui.GlassPalette;
 import com.studio.jmeter.ui.Gui;
 import com.studio.jmeter.ui.StudioUi;
 import java.awt.BorderLayout;
@@ -20,449 +21,469 @@ import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.FontMetrics;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
-import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.geom.RoundRectangle2D;
 import java.io.File;
-import java.io.IOException;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import javax.swing.BorderFactory;
-import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
-import javax.swing.JDialog;
 import javax.swing.JFileChooser;
+import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
-import javax.swing.JTabbedPane;
-import javax.swing.JTable;
-import javax.swing.JTextArea;
 import javax.swing.JTextField;
-import javax.swing.ListSelectionModel;
+import javax.swing.JTextPane;
+import javax.swing.JTree;
 import javax.swing.SwingWorker;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
-import javax.swing.event.ListSelectionEvent;
-import javax.swing.event.ListSelectionListener;
+import javax.swing.event.TreeSelectionEvent;
+import javax.swing.event.TreeSelectionListener;
 import javax.swing.filechooser.FileNameExtensionFilter;
-import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.DefaultTableModel;
+import javax.swing.text.SimpleAttributeSet;
+import javax.swing.text.StyleConstants;
+import javax.swing.text.StyledDocument;
+import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.DefaultTreeCellRenderer;
+import javax.swing.tree.DefaultTreeModel;
+import javax.swing.tree.TreePath;
+import javax.swing.tree.TreeSelectionModel;
 import org.apache.jmeter.gui.GuiPackage;
 import org.apache.jmeter.gui.tree.JMeterTreeNode;
 
 /**
- * Sleek Dark Liquid Glass JMX Comparison dialog:
- * frosted top card, dot summary strip, 28px sortable table with pastel status pills,
- * Thread Group / Transaction stepping, side-by-side Enhanced vs Recorded URL inspection, CSV export, and merge.
+ * Side-by-side Base Script vs Compare Script JMX comparison window:
+ * - Maximizable/resizable JFrame.
+ * - Thread Group and Transaction filters strictly scope both the trees and comparison.
+ * - Auto-matches Compare Script's Thread Group / Transaction to Base Script's selection.
+ * - Click any highlighted sampler ([NEW], [REMOVED], [CHANGED]) in the tree to view bottom diff logs.
+ * - Bottom actions: Export Changes (CSV), Merge to Base, Merge All.
  */
-public final class JmxCompareDialog extends JDialog {
-    private static final String ALL_TG = "All Thread Groups";
+public final class JmxCompareDialog extends JFrame {
+    private static final String ALL_GROUPS = "All Thread Groups";
     private static final String ALL_TX = "All Transactions";
 
     private static JmxCompareDialog instance;
     private static File lastDir;
-    private static String lastRecordedPath = "";
+    private static String lastBasePath = "";
+    private static String lastComparePath = "";
 
-    private final JRadioButton useOpenPlan = new JRadioButton("Loaded Plan", true);
-    private final JRadioButton useBaselineFile = new JRadioButton("Enhanced File:", false);
-    private final JTextField baselinePath = new JTextField(22);
-    private final JButton browseBaseline = StudioUi.secondaryButton("Browse");
+    // Top aligned script inputs
+    private final JTextField basePathField = new JTextField(28);
+    private final JButton baseBrowseBtn = StudioUi.secondaryButton("Browse...");
+    private final JCheckBox useLoadedPlanChk = new JCheckBox("Use Loaded Plan", true);
 
-    private final JTextField recordedPath = new JTextField(24);
-    private final JButton browseRecorded = StudioUi.secondaryButton("Choose Recorded .jmx");
-    private final JLabel recordedFileSize = new JLabel("");
-    private final JButton compareBtn = StudioUi.secondaryButton("Compare");
-    private final JCheckBox hideMatchedChk = new JCheckBox("Hide matched (parameterized)", true);
-    private final JCheckBox exportAddedOnlyChk = new JCheckBox("Export ADDED only", true);
-    private final JButton exportCsvBtn = StudioUi.primaryButton("Export CSV");
+    private final JTextField comparePathField = new JTextField(28);
+    private final JButton compareBrowseBtn = StudioUi.secondaryButton("Browse...");
 
-    private final JComboBox<String> tgFilter = new JComboBox<String>(new String[]{ALL_TG});
-    private final JComboBox<String> txFilter = new JComboBox<String>(new String[]{ALL_TX});
-    private final JButton prevTxBtn = StudioUi.secondaryButton("<");
-    private final JButton nextTxBtn = StudioUi.secondaryButton(">");
-    private final JComboBox<String> showFilter = new JComboBox<String>(new String[]{
-            "All Statuses",
-            "New APIs (ADDED)",
-            "Duplicate Calls (DUPLICATE)",
-            "Modified (All)",
-            "Modified: Payload / Body",
-            "Modified: Path / Query",
-            "Modified: Headers",
-            "Removed (REMOVED)"
-    });
-    private final JTextField searchField = new JTextField(14);
+    // Summary & toolbar bar (Compare placed right before Refresh; no Prev/Next Diff)
+    private final JLabel countNew = new JLabel("0 New");
+    private final JLabel countChanged = new JLabel("0 Changed");
+    private final JLabel countRemoved = new JLabel("0 Removed");
+    private final JLabel countSame = new JLabel("0 Same");
+    private final JLabel diffSummaryBanner = new JLabel("Choose Base Script and Compare Script, then click Compare.");
+    private final JCheckBox changesOnlyChk = new JCheckBox("Changes Only", false);
+    private final JButton compareBtn = StudioUi.primaryButton("Compare");
+    private final JButton refreshBtn = StudioUi.secondaryButton("Refresh");
 
-    private final JLabel dotAdded = new JLabel("0 Added");
-    private final JLabel dotModified = new JLabel("0 Modified");
-    private final JLabel dotDuplicate = new JLabel("0 Duplicate");
-    private final JLabel dotRemoved = new JLabel("0 Removed");
-    private final JLabel dotMatched = new JLabel("0 Matched");
-    private final JLabel summaryLabel = new JLabel("Choose a newly recorded .jmx file and click Compare.");
+    // Left = Base Script controls & views
+    private final JComboBox<String> baseTgCombo = new JComboBox<String>(new String[]{ALL_GROUPS});
+    private final JComboBox<String> baseTxCombo = new JComboBox<String>(new String[]{ALL_TX});
+    private final DefaultMutableTreeNode baseRoot = new DefaultMutableTreeNode("Base Script");
+    private final DefaultTreeModel baseTreeModel = new DefaultTreeModel(baseRoot);
+    private final JTree baseTree = new JTree(baseTreeModel);
+    private final JTextPane baseDiffPane = createDiffPane();
 
-    private final DefaultTableModel summaryModel = roModel(new String[]{
-            "Status", "Thread Group", "Transaction", "Method", "Endpoint / Path", "Changes", "Skipped Variables (${...})"
-    });
-    private final JTable summaryTable = new JTable(summaryModel);
+    // Right = Compare Script controls & views
+    private final JComboBox<String> compareTgCombo = new JComboBox<String>(new String[]{ALL_GROUPS});
+    private final JComboBox<String> compareTxCombo = new JComboBox<String>(new String[]{ALL_TX});
+    private final DefaultMutableTreeNode compareRoot = new DefaultMutableTreeNode("Compare Script");
+    private final DefaultTreeModel compareTreeModel = new DefaultTreeModel(compareRoot);
+    private final JTree compareTree = new JTree(compareTreeModel);
+    private final JTextPane compareDiffPane = createDiffPane();
 
-    private final DefaultTableModel detailModel = roModel(new String[]{
-            "Category", "Location", "Enhanced (Baseline)", "Recorded (New)"
-    });
-    private final JTable detailTable = new JTable(detailModel);
+    // Bottom bar (Export Changes, Merge to Base)
+    private final JLabel mergeScopeLabel = new JLabel("Select a filter or click a highlighted sampler above.");
+    private final JButton exportCsvBtn = StudioUi.secondaryButton("Export Changes");
+    private final JButton mergeToBaseBtn = StudioUi.primaryButton("Merge to Base");
 
-    private final JLabel diffSummaryLine = new JLabel("Select a row above to compare Enhanced vs Recorded URL and payload details.");
-    private final JTextArea enhancedPreview = monoArea();
-    private final JTextArea recordedPreview = monoArea();
+    // State
+    private JmxScript fullBaseScript;
+    private JmxScript fullCompareScript;
+    private CompareResult fullResult;
+    private CompareResult activeResult;
+    private File lastBaseFile;
+    private boolean baseFromOpenPlan;
+    private boolean syncingUi;
 
-    private JmxScript lastEnhanced;
-    private CompareResult lastResult;
-    private boolean updatingScopeCombos;
-    private final List<SamplerDiff> shownDiffs = new ArrayList<SamplerDiff>();
-    private final List<ChangeDetail> shownDetails = new ArrayList<ChangeDetail>();
+    private final Map<SamplerDef, SamplerDiff> diffByBase = new IdentityHashMap<SamplerDef, SamplerDiff>();
+    private final Map<SamplerDef, SamplerDiff> diffByCompare = new IdentityHashMap<SamplerDef, SamplerDiff>();
 
     public static void open() {
         if (GuiPackage.getInstance() == null) return;
         if (instance == null || !instance.isDisplayable()) instance = new JmxCompareDialog();
         instance.refreshOnOpen();
         instance.setVisible(true);
+        if ((instance.getExtendedState() & JFrame.ICONIFIED) != 0) {
+            instance.setExtendedState(instance.getExtendedState() & ~JFrame.ICONIFIED);
+        }
         instance.toFront();
     }
 
     private JmxCompareDialog() {
-        super(Gui.frame(), "Studio - Smart JMX Comparison", false);
+        super("Studio - Compare JMX");
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-        setSize(1240, 800);
-        setLocationRelativeTo(Gui.frame());
-        if (!lastRecordedPath.isEmpty()) {
-            recordedPath.setText(lastRecordedPath);
-            updateRecordedSizeLabel(new File(lastRecordedPath));
+        setResizable(true);
+        java.awt.Frame owner = Gui.frame();
+        if (owner != null && !owner.getIconImages().isEmpty()) {
+            setIconImages(owner.getIconImages());
         }
+        setSize(1280, 840);
+        setMinimumSize(new Dimension(960, 620));
+        setLocationRelativeTo(owner);
 
-        ButtonGroup bg = new ButtonGroup();
-        bg.add(useOpenPlan);
-        bg.add(useBaselineFile);
-        useOpenPlan.setOpaque(false);
-        useBaselineFile.setOpaque(false);
-        hideMatchedChk.setOpaque(false);
-        exportAddedOnlyChk.setOpaque(false);
-        baselinePath.setEnabled(false);
-        browseBaseline.setEnabled(false);
+        useLoadedPlanChk.setOpaque(false);
+        changesOnlyChk.setOpaque(false);
 
-        ActionListener modeToggle = new ActionListener() {
+        if (!lastBasePath.isEmpty()) basePathField.setText(lastBasePath);
+        if (!lastComparePath.isEmpty()) comparePathField.setText(lastComparePath);
+
+        Dimension browseSize = new Dimension(104, 26);
+        baseBrowseBtn.setPreferredSize(browseSize);
+        compareBrowseBtn.setPreferredSize(browseSize);
+
+        useLoadedPlanChk.addActionListener(new ActionListener() {
             @Override public void actionPerformed(ActionEvent e) {
-                boolean fileMode = useBaselineFile.isSelected();
-                baselinePath.setEnabled(fileMode);
-                browseBaseline.setEnabled(fileMode);
+                updateBaseInputMode(false);
+                if (useLoadedPlanChk.isSelected() && !comparePathField.getText().trim().isEmpty()) {
+                    runCompare(false);
+                }
             }
-        };
-        useOpenPlan.addActionListener(modeToggle);
-        useBaselineFile.addActionListener(modeToggle);
-
-        browseBaseline.addActionListener(new ActionListener() {
-            @Override public void actionPerformed(ActionEvent e) { chooseJmx(baselinePath); }
         });
-        browseRecorded.addActionListener(new ActionListener() {
+
+        baseBrowseBtn.addActionListener(new ActionListener() {
             @Override public void actionPerformed(ActionEvent e) {
-                if (chooseJmx(recordedPath)) runCompare();
-            }
-        });
-        compareBtn.addActionListener(new ActionListener() {
-            @Override public void actionPerformed(ActionEvent e) { runCompare(); }
-        });
-        exportCsvBtn.addActionListener(new ActionListener() {
-            @Override public void actionPerformed(ActionEvent e) { exportCsv(exportAddedOnlyChk.isSelected()); }
-        });
-        hideMatchedChk.addActionListener(new ActionListener() {
-            @Override public void actionPerformed(ActionEvent e) { applyFilter(); }
-        });
-
-        tgFilter.addActionListener(new ActionListener() {
-            @Override public void actionPerformed(ActionEvent e) {
-                if (updatingScopeCombos) return;
-                populateTransactionsForSelectedTg();
-                applyFilter();
-            }
-        });
-        txFilter.addActionListener(new ActionListener() {
-            @Override public void actionPerformed(ActionEvent e) {
-                if (!updatingScopeCombos) applyFilter();
-            }
-        });
-        prevTxBtn.setMargin(new Insets(4, 9, 4, 9));
-        nextTxBtn.setMargin(new Insets(4, 9, 4, 9));
-        prevTxBtn.setToolTipText("Previous Transaction");
-        nextTxBtn.setToolTipText("Next Transaction");
-        prevTxBtn.addActionListener(new ActionListener() {
-            @Override public void actionPerformed(ActionEvent e) { stepTransaction(-1); }
-        });
-        nextTxBtn.addActionListener(new ActionListener() {
-            @Override public void actionPerformed(ActionEvent e) { stepTransaction(1); }
-        });
-
-        showFilter.addActionListener(new ActionListener() {
-            @Override public void actionPerformed(ActionEvent e) { applyFilter(); }
-        });
-        searchField.getDocument().addDocumentListener(new DocumentListener() {
-            public void insertUpdate(DocumentEvent e) { applyFilter(); }
-            public void removeUpdate(DocumentEvent e) { applyFilter(); }
-            public void changedUpdate(DocumentEvent e) { applyFilter(); }
-        });
-
-        // Frosted glass header card
-        JPanel top = StudioUi.cardPanel(new GridBagLayout());
-        GridBagConstraints g = new GridBagConstraints();
-        g.insets = new Insets(3, 4, 3, 4);
-        g.anchor = GridBagConstraints.WEST;
-
-        // Row 0: Baseline
-        g.gridx = 0; g.gridy = 0;
-        top.add(new JLabel("Enhanced (Main):"), g);
-        g.gridx = 1;
-        top.add(useOpenPlan, g);
-        g.gridx = 2;
-        top.add(useBaselineFile, g);
-        g.gridx = 3; g.weightx = 1; g.fill = GridBagConstraints.HORIZONTAL;
-        top.add(baselinePath, g);
-        g.gridx = 4; g.weightx = 0; g.fill = GridBagConstraints.NONE;
-        top.add(browseBaseline, g);
-
-        // Row 1: Recorded file + Compare + Export CSV toolbar
-        g.gridx = 0; g.gridy = 1;
-        top.add(new JLabel("Recorded (.jmx):"), g);
-        g.gridx = 1; g.gridwidth = 2; g.weightx = 1; g.fill = GridBagConstraints.HORIZONTAL;
-        top.add(recordedPath, g);
-        g.gridx = 3; g.gridwidth = 2; g.weightx = 0; g.fill = GridBagConstraints.NONE;
-        JPanel go = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        go.setOpaque(false);
-        recordedFileSize.setForeground(StudioUi.mutedForeground());
-        go.add(browseRecorded);
-        go.add(recordedFileSize);
-        go.add(compareBtn);
-        go.add(hideMatchedChk);
-        go.add(exportAddedOnlyChk);
-        go.add(exportCsvBtn);
-        top.add(go, g);
-
-        // Row 2: Thread Group / Transaction stepping & filters
-        JPanel scopeBar = new JPanel(new FlowLayout(FlowLayout.LEFT, StudioUi.GAP, 2));
-        scopeBar.setOpaque(false);
-        scopeBar.add(new JLabel("Thread Group:"));
-        scopeBar.add(tgFilter);
-        scopeBar.add(new JLabel("Transaction:"));
-        scopeBar.add(txFilter);
-        scopeBar.add(prevTxBtn);
-        scopeBar.add(nextTxBtn);
-        scopeBar.add(new JLabel("Filter:"));
-        scopeBar.add(showFilter);
-        scopeBar.add(new JLabel("Search:"));
-        scopeBar.add(searchField);
-        g.gridx = 0; g.gridy = 2; g.gridwidth = 5; g.fill = GridBagConstraints.HORIZONTAL;
-        top.add(scopeBar, g);
-
-        // Dot summary strip
-        JPanel sumBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 3));
-        sumBar.setOpaque(false);
-        configureDot(dotAdded, StudioUi.validDotColor());
-        configureDot(dotModified, StudioUi.warnDotColor());
-        configureDot(dotDuplicate, StudioUi.duplicateDotColor());
-        configureDot(dotRemoved, StudioUi.errorDotColor());
-        configureDot(dotMatched, StudioUi.mutedForeground());
-        summaryLabel.setForeground(StudioUi.mutedForeground());
-        sumBar.add(dotAdded);
-        sumBar.add(dotModified);
-        sumBar.add(dotDuplicate);
-        sumBar.add(dotRemoved);
-        sumBar.add(dotMatched);
-        sumBar.add(summaryLabel);
-
-        JPanel northStack = new JPanel(new BorderLayout(0, 6));
-        northStack.setOpaque(false);
-        northStack.add(top, BorderLayout.CENTER);
-        northStack.add(sumBar, BorderLayout.SOUTH);
-
-        // Spacious sortable JTable
-        StudioUi.styleTable(summaryTable);
-        summaryTable.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
-        summaryTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
-        summaryTable.setAutoCreateRowSorter(true);
-        summaryTable.setDefaultRenderer(Object.class, new SummaryRenderer());
-        summaryTable.getColumnModel().getColumn(0).setPreferredWidth(165);
-        summaryTable.getColumnModel().getColumn(1).setPreferredWidth(155);
-        summaryTable.getColumnModel().getColumn(2).setPreferredWidth(205);
-        summaryTable.getColumnModel().getColumn(3).setPreferredWidth(65);
-        summaryTable.getColumnModel().getColumn(4).setPreferredWidth(320);
-        summaryTable.getColumnModel().getColumn(5).setPreferredWidth(380);
-        summaryTable.getColumnModel().getColumn(6).setPreferredWidth(220);
-
-        summaryTable.getSelectionModel().addListSelectionListener(new ListSelectionListener() {
-            @Override public void valueChanged(ListSelectionEvent e) {
-                if (!e.getValueIsAdjusting()) showSelectedDetails();
-            }
-        });
-        summaryTable.addMouseListener(new MouseAdapter() {
-            @Override public void mouseClicked(MouseEvent e) {
-                int vr = summaryTable.getSelectedRow();
-                if (e.getClickCount() == 2 && vr >= 0) {
-                    int mr = summaryTable.convertRowIndexToModel(vr);
-                    if (mr >= 0 && mr < shownDiffs.size()) {
-                        SamplerDiff sd = shownDiffs.get(mr);
-                        if (sd.enhanced != null && sd.enhanced.treeNode != null) Gui.select(sd.enhanced.treeNode);
+                if (chooseJmx(basePathField, true)) {
+                    useLoadedPlanChk.setSelected(false);
+                    updateBaseInputMode(false);
+                    if (!comparePathField.getText().trim().isEmpty()) {
+                        runCompare(false);
                     }
                 }
             }
         });
 
-        // Detail panel
-        StudioUi.styleTable(detailTable);
-        detailTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
-        detailTable.setDefaultRenderer(Object.class, new DetailRenderer());
-        detailTable.getColumnModel().getColumn(0).setPreferredWidth(185);
-        detailTable.getColumnModel().getColumn(1).setPreferredWidth(220);
-        detailTable.getColumnModel().getColumn(2).setPreferredWidth(420);
-        detailTable.getColumnModel().getColumn(3).setPreferredWidth(420);
+        compareBrowseBtn.addActionListener(new ActionListener() {
+            @Override public void actionPerformed(ActionEvent e) {
+                if (chooseJmx(comparePathField, false)) {
+                    runCompare(false);
+                }
+            }
+        });
 
-        JScrollPane enhScroll = StudioUi.smoothScroll(enhancedPreview);
-        JScrollPane recScroll = StudioUi.smoothScroll(recordedPreview);
+        compareBtn.addActionListener(new ActionListener() {
+            @Override public void actionPerformed(ActionEvent e) {
+                runCompare(true);
+            }
+        });
 
-        JPanel leftBox = new JPanel(new BorderLayout(0, 4));
-        leftBox.setOpaque(false);
-        JLabel enhTitle = new JLabel("Enhanced URL (Current Test Plan)");
-        enhTitle.setFont(enhTitle.getFont().deriveFont(Font.BOLD));
-        leftBox.add(enhTitle, BorderLayout.NORTH);
-        leftBox.add(enhScroll, BorderLayout.CENTER);
+        refreshBtn.addActionListener(new ActionListener() {
+            @Override public void actionPerformed(ActionEvent e) {
+                refreshOpenPlanAvailability(false);
+                runCompare(false);
+            }
+        });
 
-        JPanel rightBox = new JPanel(new BorderLayout(0, 4));
-        rightBox.setOpaque(false);
-        JLabel recTitle = new JLabel("Recorded URL (Imported .jmx)");
-        recTitle.setFont(recTitle.getFont().deriveFont(Font.BOLD));
-        rightBox.add(recTitle, BorderLayout.NORTH);
-        rightBox.add(recScroll, BorderLayout.CENTER);
+        changesOnlyChk.addActionListener(new ActionListener() {
+            @Override public void actionPerformed(ActionEvent e) {
+                recompareAndUpdateTrees();
+            }
+        });
 
-        JSplitPane sideSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftBox, rightBox);
-        sideSplit.setResizeWeight(0.5);
-        sideSplit.setBorder(null);
-        sideSplit.setContinuousLayout(true);
+        // Top aligned script picker card
+        JPanel topCard = StudioUi.cardPanel(new GridBagLayout());
+        GridBagConstraints g = new GridBagConstraints();
+        g.insets = new Insets(4, 6, 4, 6);
+        g.anchor = GridBagConstraints.WEST;
 
-        JPanel sidePanel = new JPanel(new BorderLayout(0, 6));
-        sidePanel.setOpaque(false);
-        sidePanel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        diffSummaryLine.setForeground(StudioUi.mutedForeground());
-        sidePanel.add(diffSummaryLine, BorderLayout.NORTH);
-        sidePanel.add(sideSplit, BorderLayout.CENTER);
+        g.gridx = 0; g.gridy = 0; g.weightx = 0; g.fill = GridBagConstraints.NONE;
+        topCard.add(boldLabel("Base Script:"), g);
+        g.gridx = 1; g.weightx = 1; g.fill = GridBagConstraints.HORIZONTAL;
+        topCard.add(basePathField, g);
+        g.gridx = 2; g.weightx = 0; g.fill = GridBagConstraints.NONE;
+        topCard.add(baseBrowseBtn, g);
+        g.gridx = 3;
+        topCard.add(useLoadedPlanChk, g);
 
-        JTabbedPane detailTabs = new JTabbedPane();
-        detailTabs.addTab("URL & Request Comparison (Side-by-Side)", sidePanel);
-        detailTabs.addTab("Field & Path Changes", StudioUi.smoothScroll(detailTable));
-        detailTabs.setMinimumSize(new Dimension(220, 160));
+        g.gridx = 0; g.gridy = 1; g.weightx = 0; g.fill = GridBagConstraints.NONE;
+        topCard.add(boldLabel("Compare Script:"), g);
+        g.gridx = 1; g.weightx = 1; g.fill = GridBagConstraints.HORIZONTAL;
+        topCard.add(comparePathField, g);
+        g.gridx = 2; g.weightx = 0; g.fill = GridBagConstraints.NONE;
+        topCard.add(compareBrowseBtn, g);
+        g.gridx = 3;
+        JPanel alignSpacer = new JPanel();
+        alignSpacer.setOpaque(false);
+        alignSpacer.setPreferredSize(useLoadedPlanChk.getPreferredSize());
+        topCard.add(alignSpacer, g);
 
-        JScrollPane summaryScroll = StudioUi.smoothScroll(summaryTable);
-        summaryScroll.setMinimumSize(new Dimension(220, 160));
+        // Summary & toolbar bar (Compare before Refresh; no Prev/Next Diff)
+        JPanel summaryBar = new JPanel(new BorderLayout(8, 0));
+        summaryBar.setOpaque(false);
 
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, summaryScroll, detailTabs);
-        split.setResizeWeight(0.55);
-        split.setBorder(null);
-        split.setContinuousLayout(true);
+        JPanel dotsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 2));
+        dotsPanel.setOpaque(false);
+        setupDot(countNew, StudioUi.validDotColor());
+        setupDot(countChanged, StudioUi.warnDotColor());
+        setupDot(countRemoved, StudioUi.errorDotColor());
+        setupDot(countSame, StudioUi.mutedForeground());
+        diffSummaryBanner.setForeground(StudioUi.mutedForeground());
+        dotsPanel.add(countNew);
+        dotsPanel.add(countChanged);
+        dotsPanel.add(countRemoved);
+        dotsPanel.add(countSame);
+        dotsPanel.add(new JLabel("  •  "));
+        dotsPanel.add(diffSummaryBanner);
 
-        // Bottom actions
-        JPanel bottom = new JPanel(new BorderLayout(StudioUi.GAP, 0));
-        bottom.setOpaque(false);
-        JPanel leftBtns = new JPanel(new FlowLayout(FlowLayout.LEFT, StudioUi.GAP, 2));
-        leftBtns.setOpaque(false);
-        leftBtns.add(btn("Import & Auto-Correlate Selected", new Runnable() { public void run() { mergeSelected(false); } }));
-        leftBtns.add(btn("Import All Additions", new Runnable() { public void run() { mergeSelected(true); } }));
+        JPanel navPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 2));
+        navPanel.setOpaque(false);
+        navPanel.add(changesOnlyChk);
+        navPanel.add(compareBtn);
+        navPanel.add(refreshBtn);
 
-        JPanel rightBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, StudioUi.GAP, 2));
-        rightBtns.setOpaque(false);
-        rightBtns.add(btn("Copy Summary", new Runnable() { public void run() { copySummary(); } }));
-        rightBtns.add(btn("Refresh", new Runnable() { public void run() { refreshOpenPlanLabel(); runCompare(); } }));
-        bottom.add(leftBtns, BorderLayout.WEST);
-        bottom.add(rightBtns, BorderLayout.EAST);
+        summaryBar.add(dotsPanel, BorderLayout.WEST);
+        summaryBar.add(navPanel, BorderLayout.EAST);
+
+        JPanel northPanel = new JPanel(new BorderLayout(0, 6));
+        northPanel.setOpaque(false);
+        northPanel.add(topCard, BorderLayout.CENTER);
+        northPanel.add(summaryBar, BorderLayout.SOUTH);
+
+        // Trees & dropdowns
+        configureTree(baseTree, true);
+        configureTree(compareTree, false);
+
+        baseTgCombo.addActionListener(new ActionListener() {
+            @Override public void actionPerformed(ActionEvent e) {
+                if (!syncingUi) onBaseThreadGroupChanged();
+            }
+        });
+        baseTxCombo.addActionListener(new ActionListener() {
+            @Override public void actionPerformed(ActionEvent e) {
+                if (!syncingUi) onBaseTransactionChanged();
+            }
+        });
+        compareTgCombo.addActionListener(new ActionListener() {
+            @Override public void actionPerformed(ActionEvent e) {
+                if (!syncingUi) onCompareThreadGroupChanged();
+            }
+        });
+        compareTxCombo.addActionListener(new ActionListener() {
+            @Override public void actionPerformed(ActionEvent e) {
+                if (!syncingUi) onCompareTransactionChanged();
+            }
+        });
+
+        baseTree.addTreeSelectionListener(new TreeSelectionListener() {
+            @Override public void valueChanged(TreeSelectionEvent e) {
+                if (!syncingUi) onTreeSelectionChanged(true);
+            }
+        });
+        compareTree.addTreeSelectionListener(new TreeSelectionListener() {
+            @Override public void valueChanged(TreeSelectionEvent e) {
+                if (!syncingUi) onTreeSelectionChanged(false);
+            }
+        });
+        baseTree.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2 && baseFromOpenPlan) {
+                    TreePath p = baseTree.getSelectionPath();
+                    if (p != null) {
+                        Object uo = ((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject();
+                        if (uo instanceof TreeSamplerMeta && ((TreeSamplerMeta) uo).sampler.treeNode != null) {
+                            Gui.select(((TreeSamplerMeta) uo).sampler.treeNode);
+                        }
+                    }
+                }
+            }
+        });
+
+        JScrollPane baseDiffScroll = StudioUi.smoothScroll(baseDiffPane);
+        JScrollPane compareDiffScroll = StudioUi.smoothScroll(compareDiffPane);
+        compareDiffScroll.getVerticalScrollBar().setModel(baseDiffScroll.getVerticalScrollBar().getModel());
+        compareDiffScroll.getHorizontalScrollBar().setModel(baseDiffScroll.getHorizontalScrollBar().getModel());
+
+        JPanel leftColumn = buildScriptColumn(
+                "Base Script", baseTgCombo, baseTxCombo, baseTree, baseDiffScroll);
+        JPanel rightColumn = buildScriptColumn(
+                "Compare Script", compareTgCombo, compareTxCombo, compareTree, compareDiffScroll);
+
+        JSplitPane centerSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftColumn, rightColumn);
+        centerSplit.setResizeWeight(0.5);
+        centerSplit.setBorder(null);
+        centerSplit.setContinuousLayout(true);
+
+        // Bottom clean bar: ONLY Export Changes and Merge to Base
+        JPanel bottomBar = new JPanel(new BorderLayout(8, 0));
+        bottomBar.setOpaque(false);
+        bottomBar.setBorder(BorderFactory.createEmptyBorder(4, 2, 0, 2));
+        mergeScopeLabel.setForeground(StudioUi.mutedForeground());
+        bottomBar.add(mergeScopeLabel, BorderLayout.WEST);
+
+        JPanel actionBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 2));
+        actionBtns.setOpaque(false);
+        actionBtns.add(exportCsvBtn);
+        actionBtns.add(mergeToBaseBtn);
+        bottomBar.add(actionBtns, BorderLayout.EAST);
+
+        exportCsvBtn.setEnabled(false);
+        mergeToBaseBtn.setEnabled(false);
+
+        exportCsvBtn.addActionListener(new ActionListener() {
+            @Override public void actionPerformed(ActionEvent e) { exportChangesToCsv(); }
+        });
+        mergeToBaseBtn.addActionListener(new ActionListener() {
+            @Override public void actionPerformed(ActionEvent e) { mergeFilteredToBase(); }
+        });
 
         JPanel root = new JPanel(new BorderLayout(StudioUi.GAP, StudioUi.GAP));
         root.setBorder(StudioUi.outerBorder());
-        root.add(northStack, BorderLayout.NORTH);
-        root.add(split, BorderLayout.CENTER);
-        root.add(bottom, BorderLayout.SOUTH);
+        root.add(northPanel, BorderLayout.NORTH);
+        root.add(centerSplit, BorderLayout.CENTER);
+        root.add(bottomBar, BorderLayout.SOUTH);
         setContentPane(root);
     }
 
-    private static void configureDot(JLabel label, Color color) {
-        label.setIcon(StudioUi.dotIcon(color, 8));
-        label.setIconTextGap(5);
+    private static JPanel buildScriptColumn(String title, JComboBox<String> tgBox,
+            JComboBox<String> txBox, JTree tree, JScrollPane diffScroll) {
+        JPanel selectorRow = new JPanel(new GridBagLayout());
+        selectorRow.setOpaque(false);
+        GridBagConstraints c = new GridBagConstraints();
+        c.insets = new Insets(2, 3, 2, 3);
+        c.anchor = GridBagConstraints.WEST;
+
+        c.gridx = 0; c.gridy = 0; c.weightx = 0; c.fill = GridBagConstraints.NONE;
+        selectorRow.add(boldLabel("Thread Group:"), c);
+        c.gridx = 1; c.weightx = 0.45; c.fill = GridBagConstraints.HORIZONTAL;
+        selectorRow.add(tgBox, c);
+        c.gridx = 2; c.weightx = 0; c.fill = GridBagConstraints.NONE;
+        selectorRow.add(boldLabel("Transaction:"), c);
+        c.gridx = 3; c.weightx = 0.55; c.fill = GridBagConstraints.HORIZONTAL;
+        selectorRow.add(txBox, c);
+
+        JScrollPane treeScroll = StudioUi.smoothScroll(tree);
+        treeScroll.setBorder(BorderFactory.createTitledBorder(title + " Structure (Thread Group / Transaction / Samplers)"));
+        treeScroll.setPreferredSize(new Dimension(220, 210));
+        treeScroll.setMinimumSize(new Dimension(180, 120));
+
+        diffScroll.setBorder(BorderFactory.createTitledBorder(title + " Details (Selected Sampler Diff)"));
+
+        JSplitPane vSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, treeScroll, diffScroll);
+        vSplit.setDividerLocation(215);
+        vSplit.setResizeWeight(0.35);
+        vSplit.setBorder(null);
+        vSplit.setContinuousLayout(true);
+
+        JPanel col = new JPanel(new BorderLayout(0, 4));
+        col.setOpaque(false);
+        col.add(selectorRow, BorderLayout.NORTH);
+        col.add(vSplit, BorderLayout.CENTER);
+        return col;
+    }
+
+    private void configureTree(JTree tree, boolean isBase) {
+        tree.setRootVisible(false);
+        tree.setShowsRootHandles(true);
+        tree.setRowHeight(22);
+        tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
+        tree.setCellRenderer(new StructureTreeRenderer(isBase));
     }
 
     private void refreshOnOpen() {
-        refreshOpenPlanLabel();
-        if (useOpenPlan.isSelected()) {
-            lastEnhanced = JmxScript.fromOpenPlan();
-            populateScopeCombos();
-        }
-        String rec = recordedPath.getText().trim();
-        if (!rec.isEmpty() && new File(rec).isFile()) {
-            updateRecordedSizeLabel(new File(rec));
-            runCompare();
+        refreshOpenPlanAvailability(true);
+        boolean baseReady = (useLoadedPlanChk.isSelected() && fullBaseScript != null && !fullBaseScript.samplers.isEmpty())
+                || (!useLoadedPlanChk.isSelected() && new File(basePathField.getText().trim()).isFile());
+        boolean compReady = new File(comparePathField.getText().trim()).isFile();
+        if (baseReady && compReady) {
+            runCompare(false);
         } else {
-            lastResult = null;
-            summaryModel.setRowCount(0);
-            shownDiffs.clear();
-            detailModel.setRowCount(0);
-            shownDetails.clear();
-            enhancedPreview.setText("");
-            recordedPreview.setText("");
-            updateDotStrip(0, 0, 0, 0, 0, 0);
-            summaryLabel.setText("Choose a newly recorded .jmx file and click Compare.");
+            fullResult = null;
+            activeResult = null;
+            diffByBase.clear();
+            diffByCompare.clear();
+            baseRoot.removeAllChildren();
+            compareRoot.removeAllChildren();
+            baseTreeModel.reload();
+            compareTreeModel.reload();
+            clearDiffView();
+            updateCounts(0, 0, 0, 0);
+            diffSummaryBanner.setText(baseReady
+                    ? "Base Script loaded. Choose Compare Script and click Compare."
+                    : "Choose Base Script (or load one in JMeter) and Compare Script.");
         }
     }
 
-    private void refreshOpenPlanLabel() {
+    private void refreshOpenPlanAvailability(boolean autoSwitchMode) {
         GuiPackage gp = GuiPackage.getInstance();
+        JmxScript open = JmxScript.fromOpenPlan();
         String name = (gp != null && gp.getTestPlanFile() != null)
-                ? new File(gp.getTestPlanFile()).getName() : "Current Test Plan";
-        useOpenPlan.setText("Loaded Plan (" + name + ")");
+                ? new File(gp.getTestPlanFile()).getName() : "Current JMeter Plan";
+        if (open.samplers.isEmpty()) {
+            useLoadedPlanChk.setEnabled(false);
+            useLoadedPlanChk.setText("Use Loaded Plan");
+            if (autoSwitchMode) useLoadedPlanChk.setSelected(false);
+        } else {
+            useLoadedPlanChk.setEnabled(true);
+            useLoadedPlanChk.setText("Use Loaded Plan");
+            if (autoSwitchMode) useLoadedPlanChk.setSelected(true);
+        }
+        updateBaseInputMode(autoSwitchMode, name, open);
     }
 
-    private boolean chooseJmx(JTextField target) {
+    private void updateBaseInputMode(boolean init) {
+        GuiPackage gp = GuiPackage.getInstance();
+        JmxScript open = JmxScript.fromOpenPlan();
+        String name = (gp != null && gp.getTestPlanFile() != null)
+                ? new File(gp.getTestPlanFile()).getName() : "Current JMeter Plan";
+        updateBaseInputMode(init, name, open);
+    }
+
+    private void updateBaseInputMode(boolean init, String loadedName, JmxScript open) {
+        boolean loadedMode = useLoadedPlanChk.isSelected() && useLoadedPlanChk.isEnabled();
+        basePathField.setEditable(!loadedMode);
+        if (loadedMode) {
+            basePathField.setText("[Loaded in JMeter] " + loadedName + " (" + open.samplers.size() + " samplers)");
+            fullBaseScript = open;
+        } else if (basePathField.getText().startsWith("[Loaded in JMeter]")) {
+            basePathField.setText(lastBasePath);
+        }
+    }
+
+    private boolean chooseJmx(JTextField field, boolean isBase) {
         JFileChooser fc = new JFileChooser(lastDir != null ? lastDir : defaultDir());
+        fc.setDialogTitle(isBase ? "Choose Base Script (.jmx)" : "Choose Compare Script (.jmx)");
         fc.setFileFilter(new FileNameExtensionFilter("JMeter Test Plan (*.jmx)", "jmx"));
         if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return false;
         File f = fc.getSelectedFile();
         lastDir = f.getParentFile();
-        target.setText(f.getAbsolutePath());
-        if (target == recordedPath) {
-            lastRecordedPath = f.getAbsolutePath();
-            updateRecordedSizeLabel(f);
-        }
+        field.setText(f.getAbsolutePath());
+        if (isBase) lastBasePath = f.getAbsolutePath();
+        else lastComparePath = f.getAbsolutePath();
         return true;
-    }
-
-    private void updateRecordedSizeLabel(File f) {
-        if (f != null && f.isFile()) {
-            long b = f.length();
-            String sz = b < 1024 ? b + " B"
-                    : (b < 1024 * 1024 ? String.format(Locale.US, "%.1f KB", b / 1024.0)
-                    : String.format(Locale.US, "%.2f MB", b / (1024.0 * 1024.0)));
-            recordedFileSize.setText("(" + sz + ")");
-        } else {
-            recordedFileSize.setText("");
-        }
     }
 
     private static File defaultDir() {
@@ -474,548 +495,824 @@ public final class JmxCompareDialog extends JDialog {
         return new File(System.getProperty("user.home"));
     }
 
-    private void runCompare() {
-        final String recPath = recordedPath.getText().trim();
-        lastRecordedPath = recPath;
-        if (recPath.isEmpty()) {
-            Gui.info(this, "Choose a newly recorded .jmx file first.");
-            return;
-        }
-        final File recFile = new File(recPath);
-        if (!recFile.isFile()) {
-            Gui.error(this, "Recorded .jmx file not found:\n" + recPath);
-            return;
-        }
-        updateRecordedSizeLabel(recFile);
-
-        final boolean openPlanMode = useOpenPlan.isSelected();
+    private void runCompare(boolean interactivePrompt) {
+        final boolean openMode = useLoadedPlanChk.isSelected() && useLoadedPlanChk.isEnabled();
         final JmxScript openSnapshot;
         final File baseFile;
-        if (openPlanMode) {
+        if (openMode) {
             openSnapshot = JmxScript.fromOpenPlan();
             baseFile = null;
-        } else {
-            openSnapshot = null;
-            String base = baselinePath.getText().trim();
-            baseFile = new File(base);
-            if (!baseFile.isFile()) {
-                Gui.error(this, "Baseline .jmx file not found:\n" + base);
+            if (openSnapshot.samplers.isEmpty()) {
+                if (interactivePrompt) Gui.info(this, "No HTTP samplers in Loaded Plan. Browse a Base Script .jmx file.");
                 return;
             }
+        } else {
+            openSnapshot = null;
+            String p1 = basePathField.getText().trim();
+            if (p1.isEmpty() || p1.startsWith("[Loaded in JMeter]")) {
+                if (interactivePrompt) Gui.info(this, "Please select a Base Script (.jmx) using Browse...");
+                return;
+            }
+            baseFile = new File(p1);
+            if (!baseFile.isFile()) {
+                if (interactivePrompt) Gui.error(this, "Base Script not found:\n" + p1);
+                return;
+            }
+            lastBasePath = p1;
         }
+
+        String p2 = comparePathField.getText().trim();
+        if (p2.isEmpty()) {
+            if (interactivePrompt) Gui.info(this, "Please select a Compare Script (.jmx) using Browse...");
+            return;
+        }
+        final File compareFile = new File(p2);
+        if (!compareFile.isFile()) {
+            if (interactivePrompt) Gui.error(this, "Compare Script not found:\n" + p2);
+            return;
+        }
+        lastComparePath = p2;
 
         compareBtn.setEnabled(false);
         setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-        summaryLabel.setText("Comparing JMX scripts...");
+        diffSummaryBanner.setText("Comparing scripts...");
 
         SwingWorker<CompareResult, Void> worker = new SwingWorker<CompareResult, Void>() {
-            private JmxScript enhancedLoaded;
+            private JmxScript loadedBase;
+            private JmxScript loadedCompare;
 
             @Override protected CompareResult doInBackground() throws Exception {
-                enhancedLoaded = openPlanMode ? openSnapshot : JmxScript.fromFile(baseFile);
-                JmxScript recorded = JmxScript.fromFile(recFile);
-                Options opts = new Options();
-                opts.skipCorrelated = true;
-                opts.ignoreVolatileHeaders = true;
-                opts.includeValueChanges = true;
-                opts.ignoreDisabled = false;
-                return JmxCompare.compare(enhancedLoaded, recorded, opts);
+                loadedBase = openMode ? openSnapshot : JmxScript.fromFile(baseFile);
+                loadedCompare = JmxScript.fromFile(compareFile);
+                return JmxCompare.compare(loadedBase, loadedCompare, compareOptions(false));
             }
 
             @Override protected void done() {
                 compareBtn.setEnabled(true);
                 setCursor(Cursor.getDefaultCursor());
                 try {
-                    lastResult = get();
-                    lastEnhanced = enhancedLoaded;
-                    if (openPlanMode && lastEnhanced.samplers.isEmpty()) {
-                        Gui.info(JmxCompareDialog.this,
-                                "No HTTP samplers found in the currently loaded JMeter plan. You can also select an Enhanced File.");
+                    fullResult = get();
+                    fullBaseScript = loadedBase;
+                    fullCompareScript = loadedCompare;
+                    lastBaseFile = baseFile;
+                    baseFromOpenPlan = openMode;
+
+                    String prevBaseTg = selectedCombo(baseTgCombo, ALL_GROUPS);
+                    String prevBaseTx = selectedCombo(baseTxCombo, ALL_TX);
+
+                    syncingUi = true;
+                    try {
+                        populateTgCombo(baseTgCombo, fullBaseScript, prevBaseTg);
+                        populateTxCombo(baseTxCombo, fullBaseScript, selectedCombo(baseTgCombo, ALL_GROUPS), prevBaseTx);
+                        populateTgCombo(compareTgCombo, fullCompareScript, ALL_GROUPS);
+                        populateTxCombo(compareTxCombo, fullCompareScript, ALL_GROUPS, ALL_TX);
+                        matchCompareFilterToBaseFilter();
+                    } finally {
+                        syncingUi = false;
                     }
-                    populateScopeCombos();
-                    applyFilter();
+                    recompareAndUpdateTrees();
                 } catch (Exception ex) {
                     Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-                    summaryLabel.setText("Comparison failed.");
-                    Gui.error(JmxCompareDialog.this, "Failed to compare JMX scripts:\n" + cause.getMessage());
+                    diffSummaryBanner.setText("Comparison failed.");
+                    Gui.error(JmxCompareDialog.this, "Failed to compare scripts:\n" + cause.getMessage());
                 }
             }
         };
         worker.execute();
     }
 
-    private void populateScopeCombos() {
-        updatingScopeCombos = true;
+    private static Options compareOptions(boolean scopedMode) {
+        Options opts = new Options();
+        opts.skipCorrelated = true;
+        opts.ignoreVolatileHeaders = true;
+        opts.includeValueChanges = true;
+        opts.ignoreDisabled = false;
+        opts.matchByNameWhenUnmatched = scopedMode;
+        return opts;
+    }
+
+    private void onBaseThreadGroupChanged() {
+        if (fullBaseScript == null || fullCompareScript == null) return;
+        syncingUi = true;
         try {
-            Object prevTg = tgFilter.getSelectedItem();
-            tgFilter.removeAllItems();
-            tgFilter.addItem(ALL_TG);
-            Set<String> tgs = new LinkedHashSet<String>();
-            if (lastEnhanced != null) {
-                for (SamplerDef s : lastEnhanced.samplers) tgs.add(s.threadGroup);
-            } else if (lastResult != null) {
-                for (SamplerDiff sd : lastResult.diffs) {
-                    if (sd.enhanced != null) tgs.add(sd.enhanced.threadGroup);
-                }
-            }
-            for (String tg : tgs) tgFilter.addItem(tg);
-            if (prevTg != null && tgs.contains(prevTg.toString())) tgFilter.setSelectedItem(prevTg);
-            else tgFilter.setSelectedIndex(0);
-
-            populateTransactionsForSelectedTg();
+            String selTg = selectedCombo(baseTgCombo, ALL_GROUPS);
+            populateTxCombo(baseTxCombo, fullBaseScript, selTg, ALL_TX);
+            matchCompareFilterToBaseFilter();
         } finally {
-            updatingScopeCombos = false;
+            syncingUi = false;
         }
+        recompareAndUpdateTrees();
     }
 
-    private void populateTransactionsForSelectedTg() {
-        updatingScopeCombos = true;
+    private void onBaseTransactionChanged() {
+        if (fullBaseScript == null || fullCompareScript == null) return;
+        syncingUi = true;
         try {
-            Object prevTx = txFilter.getSelectedItem();
-            String selectedTg = tgFilter.getSelectedIndex() <= 0 ? null : String.valueOf(tgFilter.getSelectedItem());
-            txFilter.removeAllItems();
-            txFilter.addItem(ALL_TX);
-            Set<String> txs = new LinkedHashSet<String>();
-            if (lastEnhanced != null) {
-                for (SamplerDef s : lastEnhanced.samplers) {
-                    if (selectedTg != null && !selectedTg.equalsIgnoreCase(s.threadGroup)) continue;
-                    txs.add(s.transaction);
-                }
-            } else if (lastResult != null) {
-                for (SamplerDiff sd : lastResult.diffs) {
-                    if (sd.enhanced == null) continue;
-                    if (selectedTg != null && !selectedTg.equalsIgnoreCase(sd.enhanced.threadGroup)) continue;
-                    txs.add(sd.enhanced.transaction);
-                }
-            }
-            for (String tx : txs) txFilter.addItem(tx);
-            if (prevTx != null && txs.contains(prevTx.toString())) txFilter.setSelectedItem(prevTx);
-            else txFilter.setSelectedIndex(0);
+            matchCompareFilterToBaseFilter();
         } finally {
-            updatingScopeCombos = false;
+            syncingUi = false;
         }
+        recompareAndUpdateTrees();
     }
 
-    private void stepTransaction(int delta) {
-        int count = txFilter.getItemCount();
-        if (count <= 1) return;
-        int cur = txFilter.getSelectedIndex();
-        int next = cur + delta;
-        if (next < 1) next = count - 1;
-        if (next >= count) next = 1;
-        txFilter.setSelectedIndex(next);
-    }
-
-    private void applyFilter() {
-        summaryModel.setRowCount(0);
-        shownDiffs.clear();
-        detailModel.setRowCount(0);
-        shownDetails.clear();
-        enhancedPreview.setText("");
-        recordedPreview.setText("");
-        if (lastResult == null) return;
-
-        String selectedTg = tgFilter.getSelectedIndex() <= 0 ? null : String.valueOf(tgFilter.getSelectedItem());
-        String selectedTx = txFilter.getSelectedIndex() <= 0 ? null : String.valueOf(txFilter.getSelectedItem());
-        int mode = showFilter.getSelectedIndex();
-        boolean hideMatched = hideMatchedChk.isSelected();
-        String q = searchField.getText().trim().toLowerCase();
-
-        int scopeAdd = 0, scopeDup = 0, scopeMod = 0, scopeRem = 0, scopeMatch = 0, scopeSkipped = 0;
-
-        for (SamplerDiff sd : lastResult.diffs) {
-            if (!sd.matchesThreadGroup(selectedTg) || !sd.matchesTransaction(selectedTx)) continue;
-
-            switch (sd.status) {
-                case ADDED: scopeAdd++; break;
-                case DUPLICATE: scopeDup++; break;
-                case REMOVED: scopeRem++; break;
-                case MODIFIED:
-                case VALUE_CHANGED: scopeMod++; break;
-                case MATCHED: scopeMatch++; break;
-            }
-            scopeSkipped += sd.skippedCorrelations.size();
-
-            if (hideMatched && sd.status == Status.MATCHED && mode == 0) continue;
-            if (!matchesShowMode(sd, mode)) continue;
-
-            if (!q.isEmpty()) {
-                String hay = (sd.threadGroup() + " " + sd.transaction() + " " + sd.method() + " "
-                        + sd.displayPath() + " " + sd.displayName() + " " + sd.additionsSummary()).toLowerCase();
-                if (!hay.contains(q)) continue;
-            }
-            shownDiffs.add(sd);
-            summaryModel.addRow(new Object[]{
-                    sd.status,
-                    sd.threadGroup(),
-                    sd.transaction(),
-                    sd.method(),
-                    sd.displayPath(),
-                    sd.additionsSummary(),
-                    sd.skippedSummary()
-            });
+    private void onCompareThreadGroupChanged() {
+        if (fullBaseScript == null || fullCompareScript == null) return;
+        syncingUi = true;
+        try {
+            String selTg = selectedCombo(compareTgCombo, ALL_GROUPS);
+            populateTxCombo(compareTxCombo, fullCompareScript, selTg, ALL_TX);
+        } finally {
+            syncingUi = false;
         }
-
-        updateDotStrip(scopeAdd, scopeMod, scopeDup, scopeRem, scopeMatch, scopeSkipped);
-
-        if (!shownDiffs.isEmpty()) {
-            summaryTable.setRowSelectionInterval(0, 0);
-        } else {
-            diffSummaryLine.setText("No matching items for the current filter.");
-        }
+        recompareAndUpdateTrees();
     }
 
-    private void updateDotStrip(int add, int mod, int dup, int rem, int match, int skipped) {
-        dotAdded.setText(add + " Added");
-        dotModified.setText(mod + " Modified");
-        dotDuplicate.setText(dup + " Duplicate");
-        dotRemoved.setText(rem + " Removed");
-        dotMatched.setText(match + " Matched");
-        summaryLabel.setText("•  " + shownDiffs.size() + " shown  (" + skipped + " correlated vars skipped)");
+    private void onCompareTransactionChanged() {
+        if (fullBaseScript == null || fullCompareScript == null) return;
+        recompareAndUpdateTrees();
     }
 
-    private static boolean matchesShowMode(SamplerDiff sd, int mode) {
-        switch (mode) {
-            case 0: return true;
-            case 1: return sd.status == Status.ADDED;
-            case 2: return sd.status == Status.DUPLICATE;
-            case 3: return sd.status == Status.MODIFIED || sd.status == Status.VALUE_CHANGED;
-            case 4: return (sd.status == Status.MODIFIED || sd.status == Status.VALUE_CHANGED) && sd.hasPayloadChanges();
-            case 5: return (sd.status == Status.MODIFIED || sd.status == Status.VALUE_CHANGED) && sd.hasPathOrQueryChanges();
-            case 6: return (sd.status == Status.MODIFIED || sd.status == Status.VALUE_CHANGED) && sd.hasHeaderChanges();
-            case 7: return sd.status == Status.REMOVED;
-            default: return true;
-        }
-    }
+    /**
+     * Applies user's exact Base -> Compare lookup rules:
+     * 1) TG match + TX match -> select matched TG + matched TX in Compare
+     * 2) TG match + TX not match (or Base TX is All) -> select matched TG + All Transactions in Compare
+     * 3) TG not match + TX match -> find Compare TG containing matched TX, select that TG + matched TX
+     * 4) Neither matches -> All Thread Groups + All Transactions in Compare
+     */
+    private void matchCompareFilterToBaseFilter() {
+        if (fullCompareScript == null) return;
+        String bTg = selectedCombo(baseTgCombo, ALL_GROUPS);
+        String bTx = selectedCombo(baseTxCombo, ALL_TX);
 
-    private void showSelectedDetails() {
-        detailModel.setRowCount(0);
-        shownDetails.clear();
-        int vr = summaryTable.getSelectedRow();
-        if (vr < 0) {
-            diffSummaryLine.setText("Select a row above to compare Enhanced vs Recorded URL and payload details.");
-            enhancedPreview.setText("");
-            recordedPreview.setText("");
+        boolean allBaseTg = ALL_GROUPS.equals(bTg);
+        boolean allBaseTx = ALL_TX.equals(bTx);
+
+        if (allBaseTg && allBaseTx) {
+            selectComboIfPresent(compareTgCombo, ALL_GROUPS);
+            populateTxCombo(compareTxCombo, fullCompareScript, ALL_GROUPS, ALL_TX);
             return;
         }
-        int mr = summaryTable.convertRowIndexToModel(vr);
-        if (mr < 0 || mr >= shownDiffs.size()) return;
 
-        SamplerDiff sd = shownDiffs.get(mr);
-        String line = "[" + sd.status.label + "]  " + sd.method() + " " + sd.displayPath();
-        if (!"-".equals(sd.additionsSummary())) line += "   —   " + sd.additionsSummary();
-        else if (!"-".equals(sd.skippedSummary())) line += "   —   Correlated: " + sd.skippedSummary();
-        diffSummaryLine.setText(line);
-
-        List<ChangeDetail> all = new ArrayList<ChangeDetail>();
-        all.addAll(sd.additions);
-        all.addAll(sd.removals);
-        all.addAll(sd.valueChanges);
-        all.addAll(sd.skippedCorrelations);
-        for (ChangeDetail cd : all) {
-            shownDetails.add(cd);
-            detailModel.addRow(new Object[]{cd.kind, cd.location, cd.enhancedValue, cd.recordedValue});
+        String rawBaseTg = stripOccurrenceSuffix(bTg);
+        String matchedCmpTg = allBaseTg ? null : findIgnoreCase(fullCompareScript.threadGroupFilters, bTg);
+        if (matchedCmpTg == null && !allBaseTg) {
+            matchedCmpTg = findIgnoreCase(fullCompareScript.threadGroupFilters, rawBaseTg);
         }
-        enhancedPreview.setText(formatSampler(sd.enhanced));
-        recordedPreview.setText(formatSampler(sd.recorded));
-        enhancedPreview.setCaretPosition(0);
-        recordedPreview.setCaretPosition(0);
+        String matchedCmpTx = allBaseTx ? null : findIgnoreCase(fullCompareScript.transactions, bTx);
+
+        if (matchedCmpTg != null) {
+            selectComboIfPresent(compareTgCombo, matchedCmpTg);
+            if (matchedCmpTx != null
+                    && findIgnoreCase(fullCompareScript.transactionsForThreadGroup(matchedCmpTg), bTx) != null) {
+                populateTxCombo(compareTxCombo, fullCompareScript, matchedCmpTg, matchedCmpTx);
+            } else {
+                // Rule 2: TG matched, TX did not match -> matched TG + All Transactions
+                populateTxCombo(compareTxCombo, fullCompareScript, matchedCmpTg, ALL_TX);
+            }
+        } else if (matchedCmpTx != null) {
+            // Rule 3: TG did not match, TX matched -> find TG containing matched TX
+            Set<String> tgsContainingTx = new LinkedHashSet<String>();
+            for (SamplerDef s : fullCompareScript.samplers) {
+                if (s.transaction.equalsIgnoreCase(matchedCmpTx)) {
+                    tgsContainingTx.add(fullCompareScript.threadGroupFilterFor(s));
+                }
+            }
+            String chosenTg = tgsContainingTx.size() == 1 ? tgsContainingTx.iterator().next() : ALL_GROUPS;
+            selectComboIfPresent(compareTgCombo, chosenTg);
+            populateTxCombo(compareTxCombo, fullCompareScript, chosenTg, matchedCmpTx);
+        } else {
+            // Rule 4: Neither TG nor TX matches
+            selectComboIfPresent(compareTgCombo, ALL_GROUPS);
+            populateTxCombo(compareTxCombo, fullCompareScript, ALL_GROUPS, ALL_TX);
+        }
     }
 
-    private static String formatUrl(SamplerDef s) {
-        if (s == null) return "(Not present)";
-        if (s.rawPath.contains("://")) return s.rawPath;
-        StringBuilder url = new StringBuilder();
-        if (!s.protocol.isEmpty()) url.append(s.protocol).append("://");
-        url.append(s.domain);
-        if (!s.port.isEmpty()) url.append(':').append(s.port);
-        if (!s.rawPath.isEmpty()) {
-            if (!s.rawPath.startsWith("/") && url.length() > 0) url.append('/');
-            url.append(s.rawPath);
-        }
-        return url.length() == 0 ? "/" : url.toString();
-    }
+    private void onTreeSelectionChanged(boolean isBase) {
+        JTree tree = isBase ? baseTree : compareTree;
+        TreePath path = tree.getSelectionPath();
+        if (path == null || fullBaseScript == null || fullCompareScript == null) return;
+        Object uo = ((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject();
 
-    private static String formatSampler(SamplerDef s) {
-        if (s == null) return "(Not present in this script)";
-        StringBuilder b = new StringBuilder();
-        b.append("URL:          ").append(s.method).append(' ').append(formatUrl(s)).append('\n');
-        b.append("Thread Group: ").append(s.threadGroup).append('\n');
-        b.append("Transaction:  ").append(s.transaction).append('\n');
-        b.append("Sampler Name: ").append(s.name).append('\n');
-        if (!s.treePath.isEmpty()) b.append("Tree Path:    ").append(s.treePath).append('\n');
-        if (!s.params.isEmpty()) {
-            b.append("\nParameters:\n");
-            for (Param p : s.params) {
-                b.append("  ").append(p.name).append(" = ").append(p.value)
-                        .append(p.fromPath ? "  [path]" : "").append('\n');
+        if (uo instanceof TreeSamplerMeta) {
+            SamplerDef clicked = ((TreeSamplerMeta) uo).sampler;
+            SamplerDiff sd = isBase ? diffByBase.get(clicked) : diffByCompare.get(clicked);
+            if (sd != null) {
+                showSelectedSamplerDiff(sd, isBase);
             }
+            return;
         }
-        if (!s.headers.isEmpty()) {
-            b.append("\nHeaders:\n");
-            for (Map.Entry<String, String> h : s.headers.entrySet()) {
-                b.append("  ").append(h.getKey()).append(": ").append(h.getValue()).append('\n');
-            }
-        }
-        if (!s.bodyRaw.isEmpty()) {
-            b.append("\nBody:\n");
-            String body = s.bodyRaw;
+
+        if (uo instanceof TreeGroupMeta) {
+            TreeGroupMeta gm = (TreeGroupMeta) uo;
+            syncingUi = true;
             try {
-                if (body.trim().startsWith("{") || body.trim().startsWith("[")) {
-                    body = Beautifier.beautify(body, Beautifier.Language.JSON);
-                }
-            } catch (Exception ignore) { }
-            b.append(body).append('\n');
-        }
-        return b.toString();
-    }
-
-    private void mergeSelected(boolean allAdditions) {
-        if (lastResult == null) {
-            Gui.info(this, "Run a comparison first.");
-            return;
-        }
-        GuiPackage gp = GuiPackage.getInstance();
-        if (gp == null || gp.getTreeModel() == null) {
-            Gui.error(this, "Open a target JMeter test plan first.");
-            return;
-        }
-
-        List<SamplerDiff> picks = new ArrayList<SamplerDiff>();
-        if (allAdditions) {
-            for (SamplerDiff sd : shownDiffs) {
-                if (sd.status == Status.ADDED || (sd.status == Status.MODIFIED && !sd.additions.isEmpty())) {
-                    picks.add(sd);
-                }
-            }
-        } else {
-            int[] rows = summaryTable.getSelectedRows();
-            for (int vr : rows) {
-                int mr = summaryTable.convertRowIndexToModel(vr);
-                if (mr >= 0 && mr < shownDiffs.size()) {
-                    SamplerDiff sd = shownDiffs.get(mr);
-                    if (sd.status == Status.ADDED || (sd.status == Status.MODIFIED && !sd.additions.isEmpty())) {
-                        picks.add(sd);
+                if (isBase) {
+                    if (gm.isTransaction) {
+                        selectComboIfPresent(baseTgCombo, gm.threadGroup);
+                        populateTxCombo(baseTxCombo, fullBaseScript, selectedCombo(baseTgCombo, ALL_GROUPS), gm.name);
+                    } else {
+                        selectComboIfPresent(baseTgCombo, gm.name);
+                        populateTxCombo(baseTxCombo, fullBaseScript, selectedCombo(baseTgCombo, ALL_GROUPS), ALL_TX);
+                    }
+                    matchCompareFilterToBaseFilter();
+                } else {
+                    if (gm.isTransaction) {
+                        selectComboIfPresent(compareTgCombo, gm.threadGroup);
+                        populateTxCombo(compareTxCombo, fullCompareScript, selectedCombo(compareTgCombo, ALL_GROUPS), gm.name);
+                    } else {
+                        selectComboIfPresent(compareTgCombo, gm.name);
+                        populateTxCombo(compareTxCombo, fullCompareScript, selectedCombo(compareTgCombo, ALL_GROUPS), ALL_TX);
                     }
                 }
+            } finally {
+                syncingUi = false;
             }
-        }
-
-        if (picks.isEmpty()) {
-            Gui.info(this, allAdditions
-                    ? "No ADDED or MODIFIED additions found in the current view."
-                    : "Select one or more ADDED or MODIFIED rows first.");
-            return;
-        }
-
-        int newApis = 0, modApis = 0;
-        for (SamplerDiff sd : picks) {
-            if (sd.status == Status.ADDED) newApis++;
-            else modApis++;
-        }
-
-        List<JMeterTreeNode> containers = JmxMerger.containerTargets();
-        JMeterTreeNode chosenParent = null;
-        CorrelationDictionary dict = JmxMerger.CorrelationDictionary.build(lastResult, lastEnhanced);
-
-        if (newApis > 0 && !containers.isEmpty()) {
-            String[] labels = new String[containers.size()];
-            int defIdx = 0;
-            JMeterTreeNode cur = gp.getCurrentNode();
-            for (int i = 0; i < containers.size(); i++) {
-                labels[i] = Gui.path(containers.get(i));
-                if (containers.get(i) == cur) defIdx = i;
-            }
-            JComboBox<String> targetBox = new JComboBox<String>(labels);
-            targetBox.setSelectedIndex(defIdx);
-            JCheckBox autoCorrelate = new JCheckBox(
-                    "Auto-correlate & parameterize using " + dict.size() + " learned ${var} mappings", true);
-            Object[] msg = {
-                    "Import " + newApis + " new API(s) and merge " + modApis + " modified API addition(s) into the open plan.",
-                    "Target container for new APIs:",
-                    targetBox,
-                    autoCorrelate
-            };
-            if (JOptionPane.showConfirmDialog(this, msg, "Import & Auto-Correlate", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
-                return;
-            }
-            chosenParent = containers.get(targetBox.getSelectedIndex());
-            if (!autoCorrelate.isSelected()) dict = JmxMerger.CorrelationDictionary.build(null, null);
-        } else {
-            JCheckBox autoCorrelate = new JCheckBox(
-                    "Auto-correlate & parameterize using " + dict.size() + " learned ${var} mappings", true);
-            Object[] msg = {
-                    "Merge additions into " + modApis + " matched sampler(s) in the open plan?",
-                    autoCorrelate
-            };
-            if (JOptionPane.showConfirmDialog(this, msg, "Merge Additions", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
-                return;
-            }
-            if (!autoCorrelate.isSelected()) dict = JmxMerger.CorrelationDictionary.build(null, null);
-        }
-
-        try {
-            MergeReport report = JmxMerger.mergeIntoOpenPlan(picks, chosenParent, dict);
-            StringBuilder info = new StringBuilder(report.summary());
-            if (!report.correlationsApplied.isEmpty()) {
-                info.append("\n\nAuto-correlated:");
-                int lim = Math.min(12, report.correlationsApplied.size());
-                for (int i = 0; i < lim; i++) info.append("\n  • ").append(report.correlationsApplied.get(i));
-                if (report.correlationsApplied.size() > lim) {
-                    info.append("\n  ... and ").append(report.correlationsApplied.size() - lim).append(" more");
-                }
-            }
-            if (!report.notes.isEmpty()) {
-                info.append("\n\nNotes:");
-                for (String n : report.notes) info.append("\n  • ").append(n);
-            }
-            Gui.info(this, info.toString());
-            if (useOpenPlan.isSelected()) runCompare();
-        } catch (Exception ex) {
-            Gui.error(this, "Failed to merge into open plan:\n" + ex.getMessage());
+            recompareAndUpdateTrees();
         }
     }
 
-    private void exportCsv(boolean additionsOnly) {
-        if (lastResult == null) {
-            Gui.info(this, "Run a comparison first.");
+    private void recompareAndUpdateTrees() {
+        if (fullBaseScript == null || fullCompareScript == null) return;
+
+        String bTg = selectedCombo(baseTgCombo, ALL_GROUPS);
+        String bTx = selectedCombo(baseTxCombo, ALL_TX);
+        String cTg = selectedCombo(compareTgCombo, ALL_GROUPS);
+        String cTx = selectedCombo(compareTxCombo, ALL_TX);
+
+        boolean fullScope = ALL_GROUPS.equals(bTg) && ALL_TX.equals(bTx)
+                && ALL_GROUPS.equals(cTg) && ALL_TX.equals(cTx);
+
+        JmxScript baseFiltered = fullBaseScript.subset(bTg, bTx);
+        JmxScript cmpFiltered = fullCompareScript.subset(cTg, cTx);
+
+        if (fullScope && fullResult != null) {
+            activeResult = fullResult;
+        } else {
+            activeResult = JmxCompare.compare(baseFiltered, cmpFiltered, compareOptions(true));
+        }
+
+        indexActiveDiffs();
+
+        syncingUi = true;
+        try {
+            // Strictly build trees ONLY for the filtered subset so user isn't distracted by unrelated items!
+            buildFilteredTree(baseRoot, baseTreeModel, baseTree, baseFiltered, true);
+            buildFilteredTree(compareRoot, compareTreeModel, compareTree, cmpFiltered, false);
+        } finally {
+            syncingUi = false;
+        }
+
+        // Clear bottom detail logs until user clicks a highlighted/sampler node in the tree!
+        clearDiffView();
+        updateScopeStatusBanner(bTg, bTx, cTg, cTx, fullScope);
+        exportCsvBtn.setEnabled(hasExportableChanges(activeResult));
+        mergeToBaseBtn.setEnabled(hasMergeableItems(activeResult));
+    }
+
+    private void indexActiveDiffs() {
+        diffByBase.clear();
+        diffByCompare.clear();
+        int nNew = 0, nChanged = 0, nRemoved = 0, nSame = 0;
+
+        CompareResult res = activeResult != null ? activeResult : fullResult;
+        if (res == null) {
+            updateCounts(0, 0, 0, 0);
+            return;
+        }
+        for (SamplerDiff sd : res.diffs) {
+            if (sd.enhanced != null && sd.status != Status.DUPLICATE) {
+                diffByBase.put(sd.enhanced, sd);
+            }
+            if (sd.recorded != null) diffByCompare.put(sd.recorded, sd);
+            if (sd.status == Status.ADDED || sd.status == Status.DUPLICATE) nNew++;
+            else if (sd.status == Status.MODIFIED || sd.status == Status.VALUE_CHANGED) nChanged++;
+            else if (sd.status == Status.REMOVED) nRemoved++;
+            else nSame++;
+        }
+        updateCounts(nNew, nChanged, nRemoved, nSame);
+    }
+
+    private void buildFilteredTree(DefaultMutableTreeNode root, DefaultTreeModel model,
+            JTree tree, JmxScript filteredScript, boolean isBase) {
+        root.removeAllChildren();
+        if (filteredScript == null) {
+            model.reload();
+            return;
+        }
+        boolean onlyChanges = changesOnlyChk.isSelected();
+        Map<String, DefaultMutableTreeNode> tgNodes = new LinkedHashMap<String, DefaultMutableTreeNode>();
+        Map<String, DefaultMutableTreeNode> txNodes = new LinkedHashMap<String, DefaultMutableTreeNode>();
+
+        for (SamplerDef s : filteredScript.samplers) {
+            SamplerDiff sd = isBase ? diffByBase.get(s) : diffByCompare.get(s);
+            boolean sideChange = isSideChange(sd, isBase);
+            if (onlyChanges && !sideChange) continue;
+
+            String tgKey = filteredScript.threadGroupFilterFor(s);
+            DefaultMutableTreeNode tgNode = tgNodes.get(tgKey);
+            if (tgNode == null) {
+                tgNode = new DefaultMutableTreeNode(new TreeGroupMeta(tgKey, tgKey, false));
+                tgNodes.put(tgKey, tgNode);
+                root.add(tgNode);
+            }
+            TreeGroupMeta gm = (TreeGroupMeta) tgNode.getUserObject();
+            if (sideChange) gm.changeCount++;
+
+            DefaultMutableTreeNode parent = tgNode;
+            if (s.hasExplicitTransaction) {
+                String key = tgKey + "::" + s.transaction;
+                DefaultMutableTreeNode txNode = txNodes.get(key);
+                if (txNode == null) {
+                    txNode = new DefaultMutableTreeNode(new TreeGroupMeta(s.transaction, tgKey, true));
+                    txNodes.put(key, txNode);
+                    tgNode.add(txNode);
+                }
+                TreeGroupMeta tm = (TreeGroupMeta) txNode.getUserObject();
+                if (sideChange) tm.changeCount++;
+                parent = txNode;
+            }
+            parent.add(new DefaultMutableTreeNode(new TreeSamplerMeta(s, sd, isBase)));
+        }
+
+        model.reload();
+        for (int i = 0; i < tree.getRowCount(); i++) tree.expandRow(i);
+    }
+
+    private void showSelectedSamplerDiff(SamplerDiff sd, boolean initiatedFromBase) {
+        syncingUi = true;
+        try {
+            if (!initiatedFromBase && sd.enhanced != null) {
+                selectTreeNodeForSampler(baseTree, baseRoot, sd.enhanced);
+            } else if (!initiatedFromBase && sd.enhanced == null) {
+                baseTree.clearSelection();
+            }
+            if (initiatedFromBase && sd.recorded != null) {
+                selectTreeNodeForSampler(compareTree, compareRoot, sd.recorded);
+            } else if (initiatedFromBase && sd.recorded == null) {
+                compareTree.clearSelection();
+            }
+        } finally {
+            syncingUi = false;
+        }
+
+        Options opts = compareOptions(activeResult != fullResult);
+        PairDiff diff = JmxDiffBuilder.buildDiff(sd.enhanced, sd.recorded, opts);
+        renderStyledPair(diff.rows);
+        baseDiffPane.setCaretPosition(0);
+        compareDiffPane.setCaretPosition(0);
+
+        diffSummaryBanner.setText(statusTag(sd) + sd.displayName() + " (" + diff.badgeSummary() + ")");
+    }
+
+    private void renderStyledPair(List<DiffRow> rows) {
+        boolean dark = GlassPalette.isDarkTheme();
+        Color normalBg = baseDiffPane.getBackground();
+        Color normalFg = dark ? new Color(228, 232, 240) : new Color(30, 35, 45);
+        Color sectionBg = dark ? new Color(46, 52, 68) : new Color(226, 232, 240);
+        Color sectionFg = dark ? new Color(180, 205, 255) : new Color(30, 58, 138);
+        Color addedBg = dark ? new Color(24, 72, 42) : new Color(214, 248, 224);
+        Color addedFg = dark ? new Color(187, 247, 208) : new Color(20, 83, 45);
+        Color removedBg = dark ? new Color(92, 32, 36) : new Color(254, 226, 226);
+        Color removedFg = dark ? new Color(254, 202, 202) : new Color(153, 27, 27);
+        Color changedBg = dark ? new Color(96, 68, 20) : new Color(254, 243, 199);
+        Color changedFg = dark ? new Color(253, 230, 138) : new Color(146, 64, 14);
+        Color corrBg = normalBg;
+        Color corrFg = normalFg;
+
+        baseDiffPane.setText("");
+        compareDiffPane.setText("");
+        StyledDocument docL = baseDiffPane.getStyledDocument();
+        StyledDocument docR = compareDiffPane.getStyledDocument();
+
+        try {
+            for (int i = 0; i < rows.size(); i++) {
+                DiffRow r = rows.get(i);
+                String nl = (i + 1 < rows.size()) ? "\n" : "";
+                docL.insertString(docL.getLength(), r.leftText + nl,
+                        attrsFor(r.leftHighlight, normalBg, normalFg, sectionBg, sectionFg, addedBg, addedFg, removedBg, removedFg, changedBg, changedFg, corrBg, corrFg));
+                docR.insertString(docR.getLength(), r.rightText + nl,
+                        attrsFor(r.rightHighlight, normalBg, normalFg, sectionBg, sectionFg, addedBg, addedFg, removedBg, removedFg, changedBg, changedFg, corrBg, corrFg));
+            }
+        } catch (Exception ignore) { }
+    }
+
+    private static SimpleAttributeSet attrsFor(LineHighlight hl,
+            Color normalBg, Color normalFg, Color sectionBg, Color sectionFg,
+            Color addedBg, Color addedFg, Color removedBg, Color removedFg,
+            Color changedBg, Color changedFg, Color corrBg, Color corrFg) {
+        SimpleAttributeSet attrs = new SimpleAttributeSet();
+        switch (hl) {
+            case HEADER_SECTION:
+                StyleConstants.setBackground(attrs, sectionBg);
+                StyleConstants.setForeground(attrs, sectionFg);
+                StyleConstants.setBold(attrs, true);
+                break;
+            case ADDED:
+                StyleConstants.setBackground(attrs, addedBg);
+                StyleConstants.setForeground(attrs, addedFg);
+                StyleConstants.setBold(attrs, true);
+                break;
+            case REMOVED:
+                StyleConstants.setBackground(attrs, removedBg);
+                StyleConstants.setForeground(attrs, removedFg);
+                break;
+            case CHANGED:
+                StyleConstants.setBackground(attrs, changedBg);
+                StyleConstants.setForeground(attrs, changedFg);
+                StyleConstants.setBold(attrs, true);
+                break;
+            case CORRELATED:
+                StyleConstants.setBackground(attrs, corrBg);
+                StyleConstants.setForeground(attrs, corrFg);
+                break;
+            default:
+                if (normalBg != null) StyleConstants.setBackground(attrs, normalBg);
+                StyleConstants.setForeground(attrs, normalFg);
+                break;
+        }
+        return attrs;
+    }
+
+    private void populateTgCombo(JComboBox<String> combo, JmxScript script, String preferred) {
+        combo.removeAllItems();
+        combo.addItem(ALL_GROUPS);
+        if (script != null) {
+            for (String tg : script.threadGroupFilters) combo.addItem(tg);
+        }
+        selectComboIfPresent(combo, preferred != null ? preferred : ALL_GROUPS);
+    }
+
+    private static String stripOccurrenceSuffix(String tgFilter) {
+        if (tgFilter == null) return "";
+        return tgFilter.replaceFirst("\\s*\\(#\\d+\\)$", "");
+    }
+
+    private void populateTxCombo(JComboBox<String> combo, JmxScript script, String tg, String preferred) {
+        combo.removeAllItems();
+        combo.addItem(ALL_TX);
+        if (script != null) {
+            for (String tx : script.transactionsForThreadGroup(tg)) combo.addItem(tx);
+        }
+        selectComboIfPresent(combo, preferred != null ? preferred : ALL_TX);
+    }
+
+    private static void selectTreeNodeForSampler(JTree tree, DefaultMutableTreeNode root, SamplerDef target) {
+        if (target == null) {
+            tree.clearSelection();
+            return;
+        }
+        TreePath path = findSamplerTreePath(root, target);
+        if (path != null) {
+            tree.setSelectionPath(path);
+            tree.scrollPathToVisible(path);
+        }
+    }
+
+    private static TreePath findSamplerTreePath(DefaultMutableTreeNode node, SamplerDef target) {
+        Object uo = node.getUserObject();
+        if (uo instanceof TreeSamplerMeta && ((TreeSamplerMeta) uo).sampler == target) {
+            return new TreePath(node.getPath());
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            TreePath hit = findSamplerTreePath((DefaultMutableTreeNode) node.getChildAt(i), target);
+            if (hit != null) return hit;
+        }
+        return null;
+    }
+
+    private void updateScopeStatusBanner(String bTg, String bTx, String cTg, String cTx, boolean fullScope) {
+        String baseDesc = ALL_TX.equals(bTx) ? bTg : (ALL_GROUPS.equals(bTg) ? bTx : bTg + " / " + bTx);
+        String cmpDesc = ALL_TX.equals(cTx) ? cTg : (ALL_GROUPS.equals(cTg) ? cTx : cTg + " / " + cTx);
+        if (fullScope) {
+            diffSummaryBanner.setText("Comparing Full Script — click any highlighted sampler below to view details.");
+            mergeScopeLabel.setText("Scope: Full Script  •  Click any sampler to view diff details");
+        } else {
+            diffSummaryBanner.setText("Filter: Base [" + baseDesc + "] vs Compare [" + cmpDesc + "] — click any sampler to view details.");
+            mergeScopeLabel.setText("Scope: [" + baseDesc + "] vs [" + cmpDesc + "]  •  Merge to Base applies this filter");
+        }
+    }
+
+    private void clearDiffView() {
+        String hint = activeResult == null
+                ? ""
+                : "Click any highlighted sampler ([NEW], [CHANGED], [REMOVED]) in the tree above to view details.";
+        baseDiffPane.setText(hint);
+        compareDiffPane.setText(hint);
+        if (activeResult == null) {
+            exportCsvBtn.setEnabled(false);
+            mergeToBaseBtn.setEnabled(false);
+        }
+    }
+
+    private void updateCounts(int nNew, int nChanged, int nRemoved, int nSame) {
+        countNew.setText(nNew + " New");
+        countChanged.setText(nChanged + " Changed");
+        countRemoved.setText(nRemoved + " Removed");
+        countSame.setText(nSame + " Same");
+    }
+
+    private static boolean hasMergeableItems(CompareResult res) {
+        if (res == null) return false;
+        for (SamplerDiff sd : res.diffs) {
+            if (isMergeableDiff(sd)) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasExportableChanges(CompareResult res) {
+        if (res == null) return false;
+        for (SamplerDiff sd : res.diffs) {
+            if (sd.status != Status.MATCHED) return true;
+        }
+        return false;
+    }
+
+    private void mergeFilteredToBase() {
+        CompareResult source = activeResult;
+        if (source == null) {
+            Gui.info(this, "Run Compare first.");
+            return;
+        }
+
+        List<SamplerDiff> candidates = new ArrayList<SamplerDiff>();
+        for (SamplerDiff sd : source.diffs) {
+            if (isMergeableDiff(sd)) candidates.add(sd);
+        }
+
+        if (candidates.isEmpty()) {
+            Gui.info(this, "No New or Changed items to merge in the current Tree Map filter.");
+            return;
+        }
+
+        int newCount = 0;
+        int updCount = 0;
+        boolean needsContainer = false;
+        SamplerDef firstNew = null;
+        for (SamplerDiff sd : candidates) {
+            if (sd.enhanced == null || sd.status == Status.ADDED || sd.status == Status.DUPLICATE) {
+                newCount++;
+                if (firstNew == null) firstNew = sd.recorded;
+                needsContainer = true;
+            } else {
+                updCount++;
+            }
+        }
+
+        String bTg = selectedCombo(baseTgCombo, ALL_GROUPS);
+        String bTx = selectedCombo(baseTxCombo, ALL_TX);
+        String scopeDesc = ALL_GROUPS.equals(bTg) && ALL_TX.equals(bTx)
+                ? "All Thread Groups / All Transactions (full script)"
+                : bTg + " / " + bTx;
+        String msg = "Merge filtered scope [" + scopeDesc + "] to Base Script?\n"
+                + "Apply " + newCount + " new sampler(s) and update " + updCount + " changed sampler(s).\n"
+                + (baseFromOpenPlan
+                ? "(Updates the currently open JMeter Test Plan; Undo Ctrl+Z supported.)"
+                : ("Target file: " + lastBaseFile.getAbsolutePath() + "\n(A .bak backup will be saved automatically.)"));
+        int ok = JOptionPane.showConfirmDialog(this, msg, "Merge to Base Script", JOptionPane.OK_CANCEL_OPTION);
+        if (ok != JOptionPane.OK_OPTION) return;
+
+        CorrelationDictionary dict = CorrelationDictionary.build(
+                fullResult != null ? fullResult : source, fullBaseScript);
+        ApplyOptions applyOpts = new ApplyOptions();
+
+        try {
+            MergeReport report;
+            if (baseFromOpenPlan) {
+                JMeterTreeNode fallbackParent = needsContainer ? pickContainerForOpenPlan(firstNew, bTg, bTx) : null;
+                if (needsContainer && fallbackParent == null) return;
+                report = JmxMerger.applyDiffsToOpenPlan(candidates, fallbackParent, applyOpts, dict);
+            } else {
+                if (lastBaseFile == null || !lastBaseFile.isFile()) {
+                    Gui.error(this, "Base Script file not found.");
+                    return;
+                }
+                String targetTg = ALL_GROUPS.equals(bTg) ? null : stripOccurrenceSuffix(bTg);
+                String targetTx = (ALL_TX.equals(bTx) || "(No Transaction)".equals(bTx)) ? null : bTx;
+                report = JmxMerger.applyDiffsToFile(lastBaseFile, candidates, applyOpts, dict, targetTg, targetTx);
+            }
+            Gui.info(this, report.summary());
+            runCompare(false);
+        } catch (Exception ex) {
+            Gui.error(this, "Failed to merge into Base Script:\n" + ex.getMessage());
+        }
+    }
+
+    private static boolean isMergeableDiff(SamplerDiff sd) {
+        return sd != null && sd.recorded != null && (sd.status == Status.ADDED || sd.status == Status.DUPLICATE
+                || sd.status == Status.MODIFIED || sd.status == Status.VALUE_CHANGED);
+    }
+
+    private void exportChangesToCsv() {
+        CompareResult toExport = activeResult != null ? activeResult : fullResult;
+        if (toExport == null || !hasExportableChanges(toExport)) {
+            Gui.info(this, "No changes to export.");
             return;
         }
         JFileChooser fc = new JFileChooser(lastDir != null ? lastDir : defaultDir());
-        fc.setSelectedFile(new File(additionsOnly ? "jmx-new-additions.csv" : "jmx-full-diff.csv"));
+        fc.setDialogTitle("Export Changes to CSV");
+        fc.setFileFilter(new FileNameExtensionFilter("CSV File (*.csv)", "csv"));
+        fc.setSelectedFile(new File(fc.getCurrentDirectory(), "compare-changes.csv"));
         if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
         File out = fc.getSelectedFile();
-        if (!out.getName().toLowerCase().endsWith(".csv")) out = new File(out.getParentFile(), out.getName() + ".csv");
+        if (!out.getName().toLowerCase().endsWith(".csv")) {
+            out = new File(out.getParentFile(), out.getName() + ".csv");
+        }
+        lastDir = out.getParentFile();
         try {
-            lastResult.exportCsv(out, additionsOnly);
-            Gui.info(this, "Exported CSV to:\n" + out.getAbsolutePath());
-        } catch (IOException ex) {
+            toExport.exportChangesCsv(out);
+            Gui.info(this, "Exported changes CSV:\n" + out.getAbsolutePath());
+        } catch (Exception ex) {
             Gui.error(this, "Failed to export CSV:\n" + ex.getMessage());
         }
     }
 
-    private void copySummary() {
-        if (lastResult == null) {
-            Gui.info(this, "Run a comparison first.");
-            return;
+    private JMeterTreeNode pickContainerForOpenPlan(SamplerDef sample, String activeBaseTg, String activeBaseTx) {
+        List<JMeterTreeNode> containers = JmxMerger.containerTargets();
+        if (containers.isEmpty()) {
+            Gui.error(this, "Open a target Thread Group or Controller in JMeter first.");
+            return null;
         }
-        StringBuilder b = new StringBuilder();
-        b.append("JMX Comparison: ").append(lastResult.enhancedLabel).append(" -> ").append(lastResult.recordedLabel).append('\n');
-        b.append(dotAdded.getText()).append(" | ").append(dotModified.getText()).append(" | ")
-                .append(dotDuplicate.getText()).append(" | ").append(dotRemoved.getText()).append(" | ")
-                .append(dotMatched.getText()).append("\n\n");
-        for (SamplerDiff sd : shownDiffs) {
-            b.append("[").append(sd.status.name()).append("] ")
-                    .append("[").append(sd.threadGroup()).append(" / ").append(sd.transaction()).append("] ")
-                    .append(sd.method()).append(' ').append(sd.displayPath())
-                    .append(" -> ").append(sd.additionsSummary()).append('\n');
-        }
-        Gui.copy(b.toString().trim());
-        Gui.info(this, "Copied comparison summary to clipboard.");
-    }
-
-    // ------------------------------------------------------------- renderers & helpers
-    private static final class SummaryRenderer extends DefaultTableCellRenderer {
-        private final PastelBadgeRenderer badge = new PastelBadgeRenderer();
-
-        @Override public Component getTableCellRendererComponent(JTable table, Object value,
-                boolean isSelected, boolean hasFocus, int row, int column) {
-            if (column == 0 && value instanceof Status) {
-                Status st = (Status) value;
-                return badge.configure(table, st.name(), st.label, isSelected);
+        String rawBaseTg = stripOccurrenceSuffix(activeBaseTg);
+        String[] labels = new String[containers.size()];
+        int defIdx = 0;
+        for (int i = 0; i < containers.size(); i++) {
+            JMeterTreeNode n = containers.get(i);
+            labels[i] = Gui.path(n);
+            if (activeBaseTx != null && !ALL_TX.equals(activeBaseTx) && !"(No Transaction)".equals(activeBaseTx)
+                    && activeBaseTx.equalsIgnoreCase(n.getName())) {
+                defIdx = i;
+            } else if (sample != null && sample.transaction != null && !"(No Transaction)".equals(sample.transaction)
+                    && sample.transaction.equalsIgnoreCase(n.getName())) {
+                defIdx = i;
+            } else if (defIdx == 0 && rawBaseTg != null && !ALL_GROUPS.equals(rawBaseTg)
+                    && rawBaseTg.equalsIgnoreCase(n.getName())) {
+                defIdx = i;
+            } else if (defIdx == 0 && sample != null && sample.threadGroup.equalsIgnoreCase(n.getName())) {
+                defIdx = i;
             }
-            Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-            if (c instanceof JLabel) ((JLabel) c).setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
-            return c;
+        }
+        JComboBox<String> box = new JComboBox<String>(labels);
+        box.setSelectedIndex(defIdx);
+        int ok = JOptionPane.showConfirmDialog(this,
+                new Object[]{"Target container in Base Script if matching controller is absent:", box},
+                "Select Target Container", JOptionPane.OK_CANCEL_OPTION);
+        return ok == JOptionPane.OK_OPTION ? containers.get(box.getSelectedIndex()) : null;
+    }
+
+    private static String selectedCombo(JComboBox<String> box, String fallback) {
+        Object sel = box.getSelectedItem();
+        return sel != null ? String.valueOf(sel) : fallback;
+    }
+
+    private static void selectComboIfPresent(JComboBox<String> box, String target) {
+        if (target == null) return;
+        String found = containsItemIgnoreCase(box, target);
+        if (found != null) {
+            box.setSelectedItem(found);
+        } else if (box.getItemCount() > 0) {
+            box.setSelectedIndex(0);
         }
     }
 
-    private static final class DetailRenderer extends DefaultTableCellRenderer {
-        private final PastelBadgeRenderer badge = new PastelBadgeRenderer();
+    private static String containsItemIgnoreCase(JComboBox<String> box, String target) {
+        for (int i = 0; i < box.getItemCount(); i++) {
+            String item = box.getItemAt(i);
+            if (item != null && item.equalsIgnoreCase(target)) return item;
+        }
+        return null;
+    }
 
-        @Override public Component getTableCellRendererComponent(JTable table, Object value,
-                boolean isSelected, boolean hasFocus, int row, int column) {
-            if (column == 0 && value instanceof ChangeKind) {
-                ChangeKind k = (ChangeKind) value;
-                String key = k.isAddition() ? "ADDED"
-                        : (k.isRemoval() ? "REMOVED"
-                        : (k == ChangeKind.DUPLICATE_API ? "DUPLICATE"
-                        : (k == ChangeKind.MODIFIED_VALUE ? "VALUE_CHANGED" : "MATCHED")));
-                return badge.configure(table, key, k.label, isSelected);
+    private static String findIgnoreCase(List<String> list, String target) {
+        if (list == null || target == null) return null;
+        for (String item : list) {
+            if (item != null && item.equalsIgnoreCase(target)) return item;
+        }
+        return null;
+    }
+
+    private static boolean isSideChange(SamplerDiff sd, boolean isBase) {
+        if (sd == null) return false;
+        if (isBase) {
+            return sd.status == Status.REMOVED || sd.status == Status.MODIFIED || sd.status == Status.VALUE_CHANGED;
+        }
+        return sd.status == Status.ADDED || sd.status == Status.DUPLICATE
+                || sd.status == Status.MODIFIED || sd.status == Status.VALUE_CHANGED;
+    }
+
+    private static String statusTag(SamplerDiff sd) {
+        if (sd == null) return "";
+        switch (sd.status) {
+            case ADDED:
+            case DUPLICATE: return "[NEW] ";
+            case REMOVED: return "[REMOVED] ";
+            case MODIFIED:
+            case VALUE_CHANGED: return "[CHANGED] ";
+            default: return "[SAME] ";
+        }
+    }
+
+    private static String statusTagForSide(SamplerDiff sd, boolean isBase) {
+        if (sd == null) return "";
+        if (isBase) {
+            if (sd.status == Status.REMOVED) return "[REMOVED] ";
+            if (sd.status == Status.MODIFIED || sd.status == Status.VALUE_CHANGED) return "[CHANGED] ";
+            return "[SAME] ";
+        } else {
+            if (sd.status == Status.ADDED || sd.status == Status.DUPLICATE) return "[NEW] ";
+            if (sd.status == Status.MODIFIED || sd.status == Status.VALUE_CHANGED) return "[CHANGED] ";
+            return "[SAME] ";
+        }
+    }
+
+    private static JTextPane createDiffPane() {
+        JTextPane pane = new JTextPane();
+        pane.setEditable(false);
+        pane.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        return pane;
+    }
+
+    private static JLabel boldLabel(String text) {
+        JLabel l = new JLabel(text);
+        l.setFont(l.getFont().deriveFont(Font.BOLD));
+        return l;
+    }
+
+    private static void setupDot(JLabel label, Color color) {
+        label.setForeground(color);
+        label.setFont(label.getFont().deriveFont(Font.BOLD));
+        label.setIcon(StudioUi.dotIcon(color, 9));
+        label.setIconTextGap(5);
+    }
+
+    private static final class TreeGroupMeta {
+        final String name;
+        final String threadGroup;
+        final boolean isTransaction;
+        int changeCount;
+
+        TreeGroupMeta(String name, String threadGroup, boolean isTransaction) {
+            this.name = name;
+            this.threadGroup = threadGroup;
+            this.isTransaction = isTransaction;
+        }
+
+        @Override public String toString() {
+            return name + (changeCount > 0 ? " (" + changeCount + ")" : "");
+        }
+    }
+
+    private static final class TreeSamplerMeta {
+        final SamplerDef sampler;
+        final SamplerDiff diff;
+        final boolean isBase;
+
+        TreeSamplerMeta(SamplerDef sampler, SamplerDiff diff, boolean isBase) {
+            this.sampler = sampler;
+            this.diff = diff;
+            this.isBase = isBase;
+        }
+
+        @Override public String toString() {
+            return statusTagForSide(diff, isBase) + sampler.name + " [" + sampler.displayBaseEndpoint() + "]";
+        }
+    }
+
+    private static final class StructureTreeRenderer extends DefaultTreeCellRenderer {
+        private final boolean isBase;
+
+        StructureTreeRenderer(boolean isBase) {
+            this.isBase = isBase;
+        }
+
+        @Override
+        public Component getTreeCellRendererComponent(JTree tree, Object value, boolean sel,
+                boolean expanded, boolean leaf, int row, boolean hasFocus) {
+            super.getTreeCellRendererComponent(tree, value, sel, expanded, leaf, row, hasFocus);
+            Object uo = ((DefaultMutableTreeNode) value).getUserObject();
+            if (sel) return this;
+            if (uo instanceof TreeSamplerMeta) {
+                SamplerDiff sd = ((TreeSamplerMeta) uo).diff;
+                if (sd == null || sd.status == Status.MATCHED) {
+                    setForeground(StudioUi.mutedForeground());
+                } else if (!isBase && (sd.status == Status.ADDED || sd.status == Status.DUPLICATE)) {
+                    // Green [NEW] ONLY on Compare Script side
+                    setForeground(StudioUi.validDotColor());
+                    setFont(getFont().deriveFont(Font.BOLD));
+                } else if (isBase && sd.status == Status.REMOVED) {
+                    // Red [REMOVED] ONLY on Base Script side
+                    setForeground(StudioUi.errorDotColor());
+                    setFont(getFont().deriveFont(Font.BOLD));
+                } else if (sd.status == Status.MODIFIED || sd.status == Status.VALUE_CHANGED) {
+                    // Amber/Yellow [CHANGED] on BOTH Base and Compare sides
+                    setForeground(StudioUi.warnDotColor());
+                    setFont(getFont().deriveFont(Font.BOLD));
+                } else {
+                    setForeground(StudioUi.mutedForeground());
+                }
+            } else if (uo instanceof TreeGroupMeta) {
+                setFont(getFont().deriveFont(Font.BOLD));
             }
-            Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-            if (c instanceof JLabel) ((JLabel) c).setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
-            return c;
-        }
-    }
-
-    private static final class PastelBadgeRenderer extends JPanel {
-        private String label = "";
-        private Color pillBg, pillFg, pillBorder;
-        private Font boldFont;
-
-        PastelBadgeRenderer() { setOpaque(true); }
-
-        Component configure(JTable table, String key, String text, boolean isSelected) {
-            this.label = text == null ? "" : text;
-            Color[] colors = StudioUi.badgeColors(key);
-            this.pillBg = colors[0];
-            this.pillFg = colors[1];
-            this.pillBorder = colors[2];
-            setBackground(isSelected ? table.getSelectionBackground() : table.getBackground());
-            Font base = table.getFont();
-            this.boldFont = base != null ? base.deriveFont(Font.BOLD, Math.max(10.5f, base.getSize2D() - 0.5f)) : getFont();
             return this;
         }
-
-        @Override protected void paintComponent(Graphics g) {
-            super.paintComponent(g);
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-                g2.setFont(boldFont);
-                FontMetrics fm = g2.getFontMetrics();
-                int pw = Math.min(getWidth() - 12, fm.stringWidth(label) + 16);
-                int ph = Math.min(getHeight() - 6, fm.getHeight() + 4);
-                int px = 6;
-                int py = (getHeight() - ph) / 2;
-
-                RoundRectangle2D.Float rr = new RoundRectangle2D.Float(px, py, pw, ph, ph, ph);
-                g2.setColor(pillBg);
-                g2.fill(rr);
-                g2.setColor(pillBorder);
-                g2.draw(rr);
-
-                g2.setColor(pillFg);
-                int ty = py + (ph - fm.getHeight()) / 2 + fm.getAscent();
-                g2.drawString(label, px + 8, ty);
-            } finally {
-                g2.dispose();
-            }
-        }
-    }
-
-    private static DefaultTableModel roModel(String[] cols) {
-        return new DefaultTableModel(cols, 0) {
-            @Override public boolean isCellEditable(int r, int c) { return false; }
-        };
-    }
-
-    private static JTextArea monoArea() {
-        JTextArea a = new JTextArea();
-        a.setEditable(false);
-        a.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        a.setLineWrap(false);
-        a.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
-        return a;
-    }
-
-    private static JButton btn(String label, final Runnable r) {
-        JButton b = StudioUi.secondaryButton(label);
-        b.addActionListener(new ActionListener() {
-            @Override public void actionPerformed(ActionEvent e) { r.run(); }
-        });
-        return b;
     }
 }

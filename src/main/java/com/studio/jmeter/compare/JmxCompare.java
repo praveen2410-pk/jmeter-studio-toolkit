@@ -38,6 +38,10 @@ public final class JmxCompare {
             "upgrade-insecure-requests", "accept-language"
     ));
 
+    static boolean isVolatileHeader(String key) {
+        return key != null && VOLATILE_HEADERS.contains(key.trim().toLowerCase(Locale.ROOT));
+    }
+
     private JmxCompare() { }
 
     public enum Status {
@@ -84,6 +88,7 @@ public final class JmxCompare {
         public boolean ignoreDisabled = false;
         public boolean ignoreVolatileHeaders = true;
         public boolean includeValueChanges = true;
+        public boolean matchByNameWhenUnmatched = false;
     }
 
     public static final class ChangeDetail {
@@ -338,6 +343,111 @@ public final class JmxCompare {
                 }
             }
         }
+
+        /**
+         * Exports a clean change report CSV with exact columns:
+         * Thread Name, Transaction Name, Action (add, changes, remove), Details.
+         * Checks method, path, payload/params, and headers accurately.
+         */
+        public void exportChangesCsv(File file) throws IOException {
+            try (Writer w = new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8)) {
+                w.write("Thread Name,Transaction Name,Action,Details\n");
+                for (SamplerDiff sd : diffs) {
+                    if (sd.status == Status.MATCHED) continue;
+                    String threadName = sd.threadGroup();
+                    String txName = sd.transaction();
+
+                    if (sd.status == Status.ADDED || sd.status == Status.DUPLICATE) {
+                        SamplerDef r = sd.recorded;
+                        String sName = r != null && !r.name.isEmpty() ? r.name : sd.displayName();
+                        String ep = r != null ? r.displayEndpoint() : sd.displayPath();
+                        StringBuilder d = new StringBuilder();
+                        d.append("Added new API '").append(sName).append("' [").append(ep)
+                                .append("] under transaction '").append(txName).append("'");
+                        if (r != null) {
+                            if (!r.params.isEmpty()) d.append("; Params: ").append(formatParamSummary(r.params));
+                            if (!r.headers.isEmpty()) d.append("; Headers: ").append(formatHeaderSummary(r.headers));
+                            if (!r.bodyRaw.trim().isEmpty()) d.append("; Payload: ").append(summarize(r.bodyRaw.trim()));
+                        }
+                        writeCsvRow(w, threadName, txName, "add", d.toString());
+                        continue;
+                    }
+
+                    if (sd.status == Status.REMOVED) {
+                        SamplerDef e = sd.enhanced;
+                        String sName = e != null && !e.name.isEmpty() ? e.name : sd.displayName();
+                        String ep = e != null ? e.displayEndpoint() : sd.displayPath();
+                        StringBuilder d = new StringBuilder();
+                        d.append("Removed sampler '").append(sName).append("' [").append(ep).append("]");
+                        if (e != null) {
+                            if (!e.params.isEmpty()) d.append("; Removed Params: ").append(formatParamSummary(e.params));
+                            if (!e.headers.isEmpty()) d.append("; Removed Headers: ").append(formatHeaderSummary(e.headers));
+                            if (!e.bodyRaw.trim().isEmpty()) d.append("; Removed Payload: ").append(summarize(e.bodyRaw.trim()));
+                        }
+                        writeCsvRow(w, threadName, txName, "remove", d.toString());
+                        continue;
+                    }
+
+                    String samplerName = sd.enhanced != null && !sd.enhanced.name.isEmpty()
+                            ? sd.enhanced.name
+                            : (sd.recorded != null ? sd.recorded.name : sd.displayName());
+
+                    if (!sd.removals.isEmpty()) {
+                        List<String> remParts = new ArrayList<String>();
+                        for (ChangeDetail cd : sd.removals) remParts.add(describeChangeItem(cd));
+                        writeCsvRow(w, threadName, txName, "remove",
+                                "[" + samplerName + "] " + join(remParts, "; "));
+                    }
+                    if (!sd.additions.isEmpty()) {
+                        List<String> addParts = new ArrayList<String>();
+                        for (ChangeDetail cd : sd.additions) addParts.add(describeChangeItem(cd));
+                        writeCsvRow(w, threadName, txName, "add",
+                                "[" + samplerName + "] " + join(addParts, "; "));
+                    }
+                    if (!sd.valueChanges.isEmpty()) {
+                        List<String> valParts = new ArrayList<String>();
+                        for (ChangeDetail cd : sd.valueChanges) valParts.add(describeChangeItem(cd));
+                        writeCsvRow(w, threadName, txName, "changes",
+                                "[" + samplerName + "] " + join(valParts, "; "));
+                    }
+                }
+            }
+        }
+    }
+
+    private static String describeChangeItem(ChangeDetail cd) {
+        switch (cd.kind) {
+            case ADDED_HEADER:
+                return "Added header '" + cd.location + "' = " + cd.recordedValue;
+            case REMOVED_HEADER:
+                return "Removed header '" + cd.location + "'" + (cd.enhancedValue.isEmpty() ? "" : " (was " + cd.enhancedValue + ")");
+            case ADDED_PATH_PARAM:
+                return "Added path param '" + cd.location + "' = " + cd.recordedValue;
+            case ADDED_QUERY_PARAM:
+                return "Added param '" + cd.location + "' = " + cd.recordedValue;
+            case REMOVED_PARAM:
+                return "Removed param '" + cd.location + "'" + (cd.enhancedValue.isEmpty() ? "" : " (was " + cd.enhancedValue + ")");
+            case ADDED_BODY_FIELD:
+                return "Added payload '" + cd.location + "' = " + cd.recordedValue;
+            case REMOVED_BODY_FIELD:
+                return "Removed payload '" + cd.location + "'" + (cd.enhancedValue.isEmpty() ? "" : " (was " + cd.enhancedValue + ")");
+            case MODIFIED_VALUE:
+                return cd.location + " changed: " + cd.enhancedValue + " -> " + cd.recordedValue;
+            default:
+                return cd.describe();
+        }
+    }
+
+    private static String formatParamSummary(List<Param> params) {
+        List<String> items = new ArrayList<String>();
+        for (Param p : params) items.add(p.name + "=" + p.value);
+        return summarize(join(items, ", "));
+    }
+
+    private static String formatHeaderSummary(Map<String, String> headers) {
+        List<String> items = new ArrayList<String>();
+        for (Map.Entry<String, String> e : headers.entrySet()) items.add(e.getKey() + ": " + e.getValue());
+        return summarize(join(items, ", "));
     }
 
     // ------------------------------------------------------------- main entry (fast indexed matching)
@@ -404,6 +514,15 @@ public final class JmxCompare {
                     }
                     if (base > 0) {
                         candidates.add(new Candidate(i, j, scoreMatch(e, r, i, j, base, o.skipCorrelated)));
+                    }
+                }
+            }
+            if (o.matchByNameWhenUnmatched) {
+                for (int j = 0; j < rList.size(); j++) {
+                    SamplerDef r = rList.get(j);
+                    int simBase = endpointSimilarityBase(e, r, ep, rNormPaths[j], o.skipCorrelated);
+                    if (simBase > 0) {
+                        candidates.add(new Candidate(i, j, scoreMatch(e, r, i, j, simBase, o.skipCorrelated)));
                     }
                 }
             }
@@ -505,6 +624,67 @@ public final class JmxCompare {
         Candidate(int ei, int ri, int score) { this.ei = ei; this.ri = ri; this.score = score; }
     }
 
+    private static int endpointSimilarityBase(SamplerDef e, SamplerDef r, String ep, String rp, boolean skipCorrelated) {
+        if (ep.equals(rp)) return 5500;
+        if (skipCorrelated && ((containsExpr(ep) && matchTemplate(ep, rp, true) != null)
+                || (containsExpr(rp) && matchTemplate(rp, ep, true) != null))) {
+            return 5000;
+        }
+        List<String> s1 = pathCoreSegments(ep);
+        List<String> s2 = pathCoreSegments(rp);
+        if (s1.isEmpty() || s2.isEmpty()) {
+            return (e.method.equalsIgnoreCase(r.method) && ep.equals(rp)) ? 4500 : -1;
+        }
+        int shared = 0;
+        for (String seg : s1) {
+            for (String oSeg : s2) {
+                if (seg.equalsIgnoreCase(oSeg) || (skipCorrelated && isWildcardMatch(seg, oSeg))) {
+                    shared++;
+                    break;
+                }
+            }
+        }
+        int union = s1.size() + s2.size() - shared;
+        double sim = union == 0 ? 0.0 : ((double) shared) / union;
+        String last1 = s1.get(s1.size() - 1);
+        String last2 = s2.get(s2.size() - 1);
+        boolean lastMatch = last1.equalsIgnoreCase(last2) || (skipCorrelated && isWildcardMatch(last1, last2));
+        if (lastMatch && sim >= 0.65) {
+            return 4800;
+        }
+        if (e.method.equalsIgnoreCase(r.method) && sim >= 0.50 && hasSharedParamOrHeader(e, r)) {
+            return 4200;
+        }
+        return -1;
+    }
+
+    private static List<String> pathCoreSegments(String path) {
+        List<String> out = new ArrayList<String>();
+        if (path == null) return out;
+        for (String part : path.split("/")) {
+            String t = part.trim();
+            if (t.isEmpty()) continue;
+            if (t.matches("[vV]\\d+")) continue; // ignore API version segment v1, v2, ...
+            out.add(t);
+        }
+        return out;
+    }
+
+    private static boolean isWildcardMatch(String a, String b) {
+        return (containsExpr(a) && !containsExpr(b)) || (containsExpr(b) && !containsExpr(a));
+    }
+
+    private static boolean hasSharedParamOrHeader(SamplerDef e, SamplerDef r) {
+        if (!e.params.isEmpty() && !r.params.isEmpty()) {
+            for (Param p1 : e.params) {
+                for (Param p2 : r.params) {
+                    if (!p1.name.isEmpty() && p1.name.equalsIgnoreCase(p2.name)) return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static boolean sameTransactionOrName(SamplerDef e, SamplerDef r) {
         if (e.hasExplicitTransaction && r.hasExplicitTransaction && e.transaction.equalsIgnoreCase(r.transaction)) return true;
         return !e.name.isEmpty() && e.name.equalsIgnoreCase(r.name);
@@ -567,15 +747,23 @@ public final class JmxCompare {
         List<ChangeDetail> vals = new ArrayList<ChangeDetail>();
         List<ChangeDetail> skips = new ArrayList<ChangeDetail>();
 
-        // 1. Path variable correlations
+        // 1. Method & Path variable correlations / path changes
+        if (!e.method.equalsIgnoreCase(r.method)) {
+            compareScalar("Method", e.method, r.method, o, vals, skips);
+        }
         String ep = normalizePath(e.basePath);
         String rp = normalizePath(r.basePath);
         if (!ep.equals(rp)) {
             List<String[]> captures = matchTemplate(ep, rp, true);
+            if (captures == null && o.skipCorrelated) {
+                captures = matchTemplate(rp, ep, true);
+            }
             if (captures != null) {
                 for (String[] pair : captures) {
                     skips.add(new ChangeDetail(ChangeKind.SKIPPED_CORRELATION, "Path", pair[0], pair[1]));
                 }
+            } else {
+                compareScalar("Path", e.basePath, r.basePath, o, vals, skips);
             }
         }
 
@@ -627,6 +815,13 @@ public final class JmxCompare {
             List<String[]> cap = matchTemplate(a, b, false);
             if (cap != null) {
                 for (String[] pair : cap) skips.add(new ChangeDetail(ChangeKind.SKIPPED_CORRELATION, label, pair[0], pair[1]));
+                return;
+            }
+        }
+        if (o.skipCorrelated && containsExpr(b)) {
+            List<String[]> cap = matchTemplate(b, a, false);
+            if (cap != null) {
+                for (String[] pair : cap) skips.add(new ChangeDetail(ChangeKind.SKIPPED_CORRELATION, label, pair[1], pair[0]));
                 return;
             }
         }
@@ -701,10 +896,99 @@ public final class JmxCompare {
                 diffJson(en, e, rn, r, "$", o, adds, rems, vals, skips);
                 return;
             } catch (FormatException ignore) {
-                // Fall back to raw text comparison below
+                // Fall back to line-aligned XML/GraphQL/text comparison below
             }
         }
+        if (e.contains("\n") || r.contains("\n") || (e.startsWith("<") && r.startsWith("<"))) {
+            diffTextBodyLines(e, r, o, adds, rems, vals, skips);
+            return;
+        }
         compareScalar("Body", e, r, o, vals, skips);
+    }
+
+    private static void diffTextBodyLines(String eRaw, String rRaw, Options o,
+            List<ChangeDetail> adds, List<ChangeDetail> rems, List<ChangeDetail> vals, List<ChangeDetail> skips) {
+        String eFmt = formatStructuredText(eRaw);
+        String rFmt = formatStructuredText(rRaw);
+        String[] eLines = splitLinesTrimmed(eFmt);
+        String[] rLines = splitLinesTrimmed(rFmt);
+        int[][] dp = lcsTable(eLines, rLines, o.skipCorrelated);
+        int i = 0, j = 0;
+        List<String> pendingLeft = new ArrayList<String>();
+        List<String> pendingRight = new ArrayList<String>();
+
+        while (i < eLines.length || j < rLines.length) {
+            if (i < eLines.length && j < rLines.length && linesMatch(eLines[i], rLines[j], o.skipCorrelated)) {
+                flushLineHunk(pendingLeft, pendingRight, o, adds, rems, vals, skips);
+                if (o.skipCorrelated && !eLines[i].equals(rLines[j])) {
+                    skips.add(new ChangeDetail(ChangeKind.SKIPPED_CORRELATION, "Body", eLines[i], rLines[j]));
+                }
+                i++;
+                j++;
+            } else if (j < rLines.length && (i == eLines.length || dp[i][j + 1] >= dp[i + 1][j])) {
+                pendingRight.add(rLines[j++]);
+            } else {
+                pendingLeft.add(eLines[i++]);
+            }
+        }
+        flushLineHunk(pendingLeft, pendingRight, o, adds, rems, vals, skips);
+    }
+
+    private static void flushLineHunk(List<String> left, List<String> right, Options o,
+            List<ChangeDetail> adds, List<ChangeDetail> rems, List<ChangeDetail> vals, List<ChangeDetail> skips) {
+        int common = Math.min(left.size(), right.size());
+        for (int k = 0; k < common; k++) {
+            compareScalar("Body", left.get(k), right.get(k), o, vals, skips);
+        }
+        for (int k = common; k < right.size(); k++) {
+            adds.add(new ChangeDetail(ChangeKind.ADDED_BODY_FIELD, "Body line", "", right.get(k)));
+        }
+        for (int k = common; k < left.size(); k++) {
+            rems.add(new ChangeDetail(ChangeKind.REMOVED_BODY_FIELD, "Body line", left.get(k), ""));
+        }
+        left.clear();
+        right.clear();
+    }
+
+    private static String formatStructuredText(String raw) {
+        String t = raw == null ? "" : raw.trim();
+        if (t.startsWith("<")) {
+            try {
+                return com.studio.jmeter.beautify.Beautifier.beautify(t, com.studio.jmeter.beautify.Beautifier.Language.XML);
+            } catch (Exception ignore) { }
+        }
+        return t;
+    }
+
+    private static String[] splitLinesTrimmed(String s) {
+        String[] raw = s.split("\\r?\\n");
+        List<String> out = new ArrayList<String>();
+        for (String line : raw) {
+            String tr = line.trim();
+            if (!tr.isEmpty()) out.add(tr);
+        }
+        return out.toArray(new String[0]);
+    }
+
+    private static int[][] lcsTable(String[] a, String[] b, boolean skipCorrelated) {
+        int[][] dp = new int[a.length + 1][b.length + 1];
+        for (int i = a.length - 1; i >= 0; i--) {
+            for (int j = b.length - 1; j >= 0; j--) {
+                if (linesMatch(a[i], b[j], skipCorrelated)) {
+                    dp[i][j] = 1 + dp[i + 1][j + 1];
+                } else {
+                    dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+                }
+            }
+        }
+        return dp;
+    }
+
+    private static boolean linesMatch(String a, String b, boolean skipCorrelated) {
+        if (a.equals(b)) return true;
+        if (!skipCorrelated) return false;
+        if (containsExpr(a) && matchTemplate(a, b, false) != null) return true;
+        return containsExpr(b) && matchTemplate(b, a, false) != null;
     }
 
     private static void diffJson(Json.Node en, String eText, Json.Node rn, String rText, String path, Options o,
@@ -746,8 +1030,29 @@ public final class JmxCompare {
         } else {
             String ev = jsonValue(en, eText);
             String rv = jsonValue(rn, rText);
+            if (path.endsWith(".query") && looksLikeGraphQl(ev) && looksLikeGraphQl(rv)) {
+                String nev = normalizeGraphQlText(ev);
+                String nrv = normalizeGraphQlText(rv);
+                if (!nev.equals(nrv)) {
+                    compareScalar("Body " + path, nev, nrv, o, vals, skips);
+                }
+                return;
+            }
             compareScalar("Body " + path, ev, rv, o, vals, skips);
         }
+    }
+
+    static boolean looksLikeGraphQl(String s) {
+        if (s == null) return false;
+        String t = s.trim();
+        return t.startsWith("query ") || t.startsWith("query{") || t.startsWith("mutation ")
+                || t.startsWith("mutation{") || t.startsWith("subscription ") || (t.startsWith("{") && t.contains("\\n"));
+    }
+
+    static String normalizeGraphQlText(String s) {
+        if (s == null) return "";
+        return s.replace("\\r", " ").replace("\\n", " ").replace("\\t", " ")
+                .replaceAll("\\s+", " ").trim();
     }
 
     private static String jsonValue(Json.Node n, String text) {

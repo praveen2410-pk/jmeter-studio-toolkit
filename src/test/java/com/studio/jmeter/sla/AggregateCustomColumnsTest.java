@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.prefs.Preferences;
 import javax.swing.JTable;
 import javax.swing.table.DefaultTableModel;
+import org.apache.jmeter.reporters.ResultCollector;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -143,5 +144,37 @@ class AggregateCustomColumnsTest {
         assertEquals(1L, model.getValueAt(1, failCol));
         assertEquals(24L, model.getValueAt(2, okCol));
         assertEquals(6L, model.getValueAt(2, failCol));
+    }
+
+    @Test
+    void customColumnsAreScopedPerAggregateReportElement() {
+        ResultCollector rc1 = new ResultCollector();
+        rc1.setName("Aggregate Report 1");
+        ResultCollector rc2 = new ResultCollector();
+        rc2.setName("Aggregate Report 2");
+
+        // Customize only rc1
+        AggregateColumnConfig customFor1 = AggregateColumnConfig.latencyAndPassFailPreset();
+        assertTrue(AggregateColumnConfig.saveForElement(rc1, customFor1));
+        assertFalse(AggregateColumnConfig.saveForElement(rc1, customFor1)); // no-op when unchanged
+
+        AggregateColumnConfig loaded1 = AggregateColumnConfig.loadForElement(rc1);
+        AggregateColumnConfig loaded2 = AggregateColumnConfig.loadForElement(rc2);
+
+        // rc1 has Success/Fail Count enabled and Median hidden; rc2 stays at full default
+        assertTrue(loaded1.visibleColumns().stream().anyMatch(
+                c -> AggregateColumnConfig.COL_SUCCESS_COUNT.equals(c.key)));
+        assertFalse(loaded1.visibleColumns().stream().anyMatch(
+                c -> AggregateColumnConfig.COL_MEDIAN.equals(c.key)));
+
+        assertFalse(loaded2.visibleColumns().stream().anyMatch(
+                c -> AggregateColumnConfig.COL_SUCCESS_COUNT.equals(c.key)));
+        assertTrue(loaded2.visibleColumns().stream().anyMatch(
+                c -> AggregateColumnConfig.COL_MEDIAN.equals(c.key)));
+
+        // Resetting rc1 back to default removes the property cleanly
+        assertTrue(AggregateColumnConfig.saveForElement(rc1, AggregateColumnConfig.defaultConfig()));
+        assertEquals("", rc1.getPropertyAsString(AggregateColumnConfig.PROP_CUSTOM_COLUMNS, ""));
+        assertFalse(AggregateColumnConfig.loadForElement(rc1).isCustomized());
     }
 }

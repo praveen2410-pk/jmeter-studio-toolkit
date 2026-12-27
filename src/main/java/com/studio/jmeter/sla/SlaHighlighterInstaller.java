@@ -55,8 +55,6 @@ public final class SlaHighlighterInstaller {
     private static final String CUSTOM_COLS_INSTALLED_KEY = "studio.agg.cols.installed";
     private static final String CUSTOM_MODEL_KEY = "studio.agg.custom.model";
     private static final String BASE_RENDERERS_KEY = "studio.agg.base.renderers";
-    private static final java.util.List<StatVisualizer> TRACKED_AGGREGATES =
-            new java.util.concurrent.CopyOnWriteArrayList<StatVisualizer>();
     private static boolean installed;
 
     private SlaHighlighterInstaller() { }
@@ -136,7 +134,11 @@ public final class SlaHighlighterInstaller {
         Container root = (Container) visualizer;
         FilePanel filePanel = findFirst(root, FilePanel.class);
         final JTable table = findFirst(root, JTable.class);
-        if (filePanel == null || Boolean.TRUE.equals(filePanel.getClientProperty(BUTTON_INSTALLED_KEY))) {
+        if (filePanel == null) return;
+        if (Boolean.TRUE.equals(filePanel.getClientProperty(BUTTON_INSTALLED_KEY))) {
+            if (visualizer instanceof StatVisualizer) {
+                syncConfigFromElementIfNeeded((StatVisualizer) visualizer);
+            }
             return;
         }
         filePanel.putClientProperty(BUTTON_INSTALLED_KEY, Boolean.TRUE);
@@ -381,17 +383,17 @@ public final class SlaHighlighterInstaller {
     }
 
     private static void installAggregateCustomColumns(final StatVisualizer vis, final FilePanel filePanel, final JTable table) {
-        if (Boolean.TRUE.equals(vis.getClientProperty(CUSTOM_COLS_INSTALLED_KEY))) return;
-        vis.putClientProperty(CUSTOM_COLS_INSTALLED_KEY, Boolean.TRUE);
-        if (!TRACKED_AGGREGATES.contains(vis)) {
-            TRACKED_AGGREGATES.add(vis);
+        if (Boolean.TRUE.equals(vis.getClientProperty(CUSTOM_COLS_INSTALLED_KEY))) {
+            syncConfigFromElementIfNeeded(vis);
+            return;
         }
+        vis.putClientProperty(CUSTOM_COLS_INSTALLED_KEY, Boolean.TRUE);
 
         TableCellRenderer[] baseRenderers = captureBaseRenderers(table);
         table.putClientProperty(BASE_RENDERERS_KEY, baseRenderers);
 
         CustomVarAggregator aggregator = new CustomVarAggregator();
-        AggregateColumnConfig initialCfg = AggregateColumnConfig.loadActive();
+        AggregateColumnConfig initialCfg = AggregateColumnConfig.loadForElement(findCollector(vis));
         final AggregateCustomTableModel customModel = new AggregateCustomTableModel(
                 table.getModel(), vis, aggregator, initialCfg);
         table.setModel(customModel);
@@ -421,25 +423,67 @@ public final class SlaHighlighterInstaller {
         Object modelObj = vis.getClientProperty(CUSTOM_MODEL_KEY);
         if (table == null || !(modelObj instanceof AggregateCustomTableModel)) return;
         final AggregateCustomTableModel customModel = (AggregateCustomTableModel) modelObj;
-        AggregateColumnsDialog.open(vis, customModel.getConfig(), new AggregateColumnsDialog.ApplyCallback() {
+        final TestElement collector = findCollector(vis);
+        AggregateColumnConfig currentCfg = collector != null
+                ? AggregateColumnConfig.loadForElement(collector)
+                : customModel.getConfig();
+        AggregateColumnsDialog.open(vis, currentCfg, new AggregateColumnsDialog.ApplyCallback() {
             @Override public void onApply(AggregateColumnConfig config) {
-                applyConfigToAllTracked(config);
+                if (AggregateColumnConfig.saveForElement(collector, config)) {
+                    GuiPackage gp = GuiPackage.getInstance();
+                    if (gp != null) {
+                        gp.setDirty(true);
+                    }
+                    com.studio.jmeter.ui.JmxTreeUndoManager.instance().recordNowIfChanged(true);
+                }
+                applyConfigToSingle(vis, config);
             }
         });
     }
 
-    private static void applyConfigToAllTracked(AggregateColumnConfig config) {
-        for (StatVisualizer vis : TRACKED_AGGREGATES) {
-            JTable table = findFirst(vis, JTable.class);
-            Object modelObj = vis.getClientProperty(CUSTOM_MODEL_KEY);
-            if (table != null && modelObj instanceof AggregateCustomTableModel) {
-                AggregateCustomTableModel customModel = (AggregateCustomTableModel) modelObj;
-                customModel.setConfig(config);
-                Object rObj = table.getClientProperty(BASE_RENDERERS_KEY);
-                TableCellRenderer[] renderers = rObj instanceof TableCellRenderer[] ? (TableCellRenderer[]) rObj : null;
-                applyColumnRenderers(table, customModel, renderers);
-            }
+    private static void syncConfigFromElementIfNeeded(StatVisualizer vis) {
+        if (vis == null) return;
+        Object modelObj = vis.getClientProperty(CUSTOM_MODEL_KEY);
+        if (!(modelObj instanceof AggregateCustomTableModel)) return;
+        TestElement collector = findCollector(vis);
+        if (collector == null) return;
+        AggregateColumnConfig target = AggregateColumnConfig.loadForElement(collector);
+        AggregateCustomTableModel customModel = (AggregateCustomTableModel) modelObj;
+        String currentSer = AggregateColumnConfig.serialize(customModel.getConfig());
+        String targetSer = AggregateColumnConfig.serialize(target);
+        if (!currentSer.equals(targetSer)) {
+            applyConfigToSingle(vis, target);
         }
+    }
+
+    private static void applyConfigToSingle(StatVisualizer vis, AggregateColumnConfig config) {
+        if (vis == null || config == null) return;
+        JTable table = findFirst(vis, JTable.class);
+        Object modelObj = vis.getClientProperty(CUSTOM_MODEL_KEY);
+        if (table != null && modelObj instanceof AggregateCustomTableModel) {
+            AggregateCustomTableModel customModel = (AggregateCustomTableModel) modelObj;
+            customModel.setConfig(config);
+            Object rObj = table.getClientProperty(BASE_RENDERERS_KEY);
+            TableCellRenderer[] renderers = rObj instanceof TableCellRenderer[] ? (TableCellRenderer[]) rObj : null;
+            applyColumnRenderers(table, customModel, renderers);
+        }
+    }
+
+    private static TestElement findCollector(StatVisualizer vis) {
+        if (vis == null) return null;
+        try {
+            Field f = org.apache.jmeter.visualizers.gui.AbstractVisualizer.class.getDeclaredField("collector");
+            f.setAccessible(true);
+            Object rcObj = f.get(vis);
+            if (rcObj instanceof TestElement) {
+                return (TestElement) rcObj;
+            }
+        } catch (Throwable ignore) { }
+        GuiPackage gp = GuiPackage.getInstance();
+        if (gp != null && gp.getCurrentGui() == vis && gp.getCurrentNode() != null) {
+            return gp.getCurrentNode().getTestElement();
+        }
+        return null;
     }
 
     private static TableCellRenderer[] captureBaseRenderers(JTable table) {

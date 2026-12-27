@@ -18,8 +18,7 @@ class JmxCompareTest {
     @Test
     void comparesSampleEnhancedVsRecordedAndSkipsCorrelations(@TempDir File tmp) throws Exception {
         File enhancedFile = writeFixtureEnhanced(tmp);
-        File recordedFile = new File("sample/ecommerce-recorded-new.jmx");
-        assertTrue(recordedFile.isFile(), "sample/ecommerce-recorded-new.jmx should exist");
+        File recordedFile = writeFixtureRecorded(tmp);
 
         JmxScript enhanced = JmxScript.fromFile(enhancedFile);
         JmxScript recorded = JmxScript.fromFile(recordedFile);
@@ -85,7 +84,7 @@ class JmxCompareTest {
     @Test
     void ignoresHardcodedValueDiffsWhenOptionDisabled(@TempDir File tmp) throws Exception {
         JmxScript enhanced = JmxScript.fromFile(writeFixtureEnhanced(tmp));
-        JmxScript recorded = JmxScript.fromFile(new File("sample/ecommerce-recorded-new.jmx"));
+        JmxScript recorded = JmxScript.fromFile(writeFixtureRecorded(tmp));
 
         Options opts = new Options();
         opts.includeValueChanges = false;
@@ -101,7 +100,7 @@ class JmxCompareTest {
     @Test
     void autoCorrelatesNewApisAndInsertsJsonFieldsSafely(@TempDir File tmp) throws Exception {
         JmxScript enhanced = JmxScript.fromFile(writeFixtureEnhanced(tmp));
-        JmxScript recorded = JmxScript.fromFile(new File("sample/ecommerce-recorded-new.jmx"));
+        JmxScript recorded = JmxScript.fromFile(writeFixtureRecorded(tmp));
         CompareResult res = JmxCompare.compare(enhanced, recorded, new Options());
 
         JmxMerger.CorrelationDictionary dict = JmxMerger.CorrelationDictionary.build(res, enhanced);
@@ -340,10 +339,430 @@ class JmxCompareTest {
         return f;
     }
 
+    private static File writeFixtureRecorded(File tmp) throws Exception {
+        String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<jmeterTestPlan version=\"1.2\" properties=\"5.0\" jmeter=\"5.6.3\"><hashTree>\n"
+                + "<TestPlan testname=\"E-Commerce Newly Recorded Plan\" enabled=\"true\"/><hashTree>\n"
+                + "<ThreadGroup testname=\"Recorded Thread Group\" enabled=\"true\"/><hashTree>\n"
+                + "  <RecordingController testname=\"Recording Controller\" enabled=\"true\"/><hashTree>\n"
+                + "    <HTTPSamplerProxy testname=\"POST Login\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.domain\">api.shopdemo.local</stringProp><stringProp name=\"HTTPSampler.protocol\">https</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/auth/login</stringProp><stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "      <boolProp name=\"HTTPSampler.postBodyRaw\">true</boolProp>\n"
+                + "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "        <elementProp name=\"\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.value\">{\"username\":\"priya.qa@example.com\",\"password\":\"Secret123!\"}</stringProp></elementProp>\n"
+                + "      </collectionProp></elementProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"GET Search Products\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.domain\">api.shopdemo.local</stringProp><stringProp name=\"HTTPSampler.protocol\">https</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/products/search</stringProp><stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "      <boolProp name=\"HTTPSampler.postBodyRaw\">false</boolProp>\n"
+                + "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "        <elementProp name=\"q\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.name\">q</stringProp><stringProp name=\"Argument.value\">laptop</stringProp></elementProp>\n"
+                + "        <elementProp name=\"sort\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.name\">sort</stringProp><stringProp name=\"Argument.value\">price_asc</stringProp></elementProp>\n"
+                + "      </collectionProp></elementProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"GET Item Details\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.domain\">api.shopdemo.local</stringProp><stringProp name=\"HTTPSampler.protocol\">https</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/item-42.json</stringProp><stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"GET Personalized Recommendations\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.domain\">api.shopdemo.local</stringProp><stringProp name=\"HTTPSampler.protocol\">https</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v2/recommendations/84920</stringProp><stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "      <boolProp name=\"HTTPSampler.postBodyRaw\">false</boolProp>\n"
+                + "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "        <elementProp name=\"limit\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.name\">limit</stringProp><stringProp name=\"Argument.value\">10</stringProp></elementProp>\n"
+                + "      </collectionProp></elementProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"POST Apply Coupon\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.domain\">api.shopdemo.local</stringProp><stringProp name=\"HTTPSampler.protocol\">https</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v2/checkout/apply-coupon</stringProp><stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "      <boolProp name=\"HTTPSampler.postBodyRaw\">true</boolProp>\n"
+                + "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "        <elementProp name=\"\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.value\">{\"couponCode\":\"SAVE10\",\"cartId\":\"CRT-771\"}</stringProp></elementProp>\n"
+                + "      </collectionProp></elementProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"POST Create Order\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.domain\">api.shopdemo.local</stringProp><stringProp name=\"HTTPSampler.protocol\">https</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/orders?region=us-east</stringProp><stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "      <boolProp name=\"HTTPSampler.postBodyRaw\">true</boolProp>\n"
+                + "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "        <elementProp name=\"\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.value\">{\"userId\":\"84920\",\"sessionId\":\"sess-raw-9981\",\"itemId\":\"42\",\"promoCode\":\"SAVE10\"}</stringProp></elementProp>\n"
+                + "      </collectionProp></elementProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"GET User Order\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.domain\">api.shopdemo.local</stringProp><stringProp name=\"HTTPSampler.protocol\">https</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/users/84920/orders/ORD-991</stringProp><stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "      <boolProp name=\"HTTPSampler.postBodyRaw\">false</boolProp>\n"
+                + "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "        <elementProp name=\"token\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.name\">token</stringProp><stringProp name=\"Argument.value\">eyJhbGciOiJIUzI1NiJ9.rawtoken</stringProp></elementProp>\n"
+                + "        <elementProp name=\"env\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.name\">env</stringProp><stringProp name=\"Argument.value\">staging</stringProp></elementProp>\n"
+                + "      </collectionProp></elementProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"GET Payment Methods\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.domain\">api.shopdemo.local</stringProp><stringProp name=\"HTTPSampler.protocol\">https</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v2/payments/methods</stringProp><stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "  </hashTree>\n"
+                + "</hashTree></hashTree></hashTree></jmeterTestPlan>";
+        File f = new File(tmp, "fixture-recorded.jmx");
+        Files.write(f.toPath(), xml.getBytes(StandardCharsets.UTF_8));
+        return f;
+    }
+
     private static SamplerDiff findByRecordedName(CompareResult res, String name) {
         for (SamplerDiff sd : res.diffs) {
             if (sd.recorded != null && name.equals(sd.recorded.name)) return sd;
         }
         return null;
+    }
+
+    @Test
+    void buildsHighlightedDiffAndAppliesSelectedS2SectionsToS1(@TempDir File tmp) throws Exception {
+        JmxScript enhanced = JmxScript.fromFile(writeFixtureEnhanced(tmp));
+        JmxScript recorded = JmxScript.fromFile(writeFixtureRecorded(tmp));
+        CompareResult res = JmxCompare.compare(enhanced, recorded, new Options());
+
+        // 1. NEW sampler highlight
+        SamplerDiff added = findByRecordedName(res, "POST Apply Coupon");
+        if (added == null) {
+            for (SamplerDiff sd : res.diffs) {
+                if (sd.status == Status.ADDED) { added = sd; break; }
+            }
+        }
+        assertNotNull(added);
+        JmxDiffBuilder.PairDiff newPair = JmxDiffBuilder.buildDiff(null, added.recorded, new Options());
+        assertTrue(newPair.isNewSampler);
+        assertEquals("New Sampler", newPair.badgeSummary());
+        assertTrue(newPair.rows.stream().anyMatch(r -> r.rightHighlight == JmxDiffBuilder.LineHighlight.ADDED));
+
+        // 2. MODIFIED sampler highlights Params + Body, keeps correlated vars tagged
+        SamplerDiff createOrder = findByRecordedName(res, "POST Create Order");
+        assertNotNull(createOrder);
+        JmxDiffBuilder.PairDiff modPair = JmxDiffBuilder.buildDiff(createOrder.enhanced, createOrder.recorded, new Options());
+        assertFalse(modPair.isNewSampler);
+        assertTrue(modPair.paramsChanged);
+        assertTrue(modPair.bodyChanged);
+        assertTrue(modPair.rows.stream().anyMatch(r -> r.rightHighlight == JmxDiffBuilder.LineHighlight.ADDED));
+
+        // 3. Apply S2 URL/Body sections directly to an S1 TestElement with auto-correlation
+        org.apache.jmeter.testelement.TestElement target = new org.apache.jmeter.config.ConfigTestElement();
+        target.setName("POST Create Order");
+        JmxMerger.ApplyOptions applyOpts = new JmxMerger.ApplyOptions();
+        applyOpts.applyUrl = true;
+        applyOpts.applyParams = false;
+        applyOpts.applyHeaders = false;
+        applyOpts.applyBody = true;
+        JmxMerger.CorrelationDictionary dict = JmxMerger.CorrelationDictionary.build(res, enhanced);
+        JmxMerger.MergeReport report = new JmxMerger.MergeReport();
+        int changed = JmxMerger.applySamplerSectionsToElement(target, null, createOrder.recorded, applyOpts, dict, report);
+        assertEquals(2, changed);
+        assertEquals("${baseHost}", target.getPropertyAsString("HTTPSampler.domain"));
+        org.apache.jmeter.config.Arguments args = (org.apache.jmeter.config.Arguments)
+                ((org.apache.jmeter.testelement.property.TestElementProperty) target.getProperty("HTTPsampler.Arguments")).getElement();
+        assertTrue(args.getArgument(0).getValue().contains("SAVE10"));
+        assertTrue(args.getArgument(0).getValue().contains("${userId}"));
+        assertTrue(newPair.rows.stream().noneMatch(r -> r.leftText.contains("S1") || r.rightText.contains("S2")));
+    }
+
+    @Test
+    void exportsCleanThreadTransactionActionDetailsCsvAcrossMethodPathPayloadAndHeader(@TempDir File tmp) throws Exception {
+        String baseXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<jmeterTestPlan version=\"1.2\" properties=\"5.0\" jmeter=\"5.6.3\"><hashTree>\n"
+                + "<TestPlan testname=\"Base\" enabled=\"true\"/><hashTree>\n"
+                + "<ThreadGroup testname=\"TG_Main\" enabled=\"true\"/><hashTree>\n"
+                + "  <TransactionController testname=\"01_Checkout\" enabled=\"true\"/><hashTree>\n"
+                + "    <HTTPSamplerProxy testname=\"Submit Order\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.protocol\">https</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.domain\">api.example.com</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/checkout</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "      <boolProp name=\"HTTPSampler.postBodyRaw\">true</boolProp>\n"
+                + "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "        <elementProp name=\"\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.value\">{\"amount\":100,\"oldField\":\"x\"}</stringProp></elementProp>\n"
+                + "      </collectionProp></elementProp>\n"
+                + "    </HTTPSamplerProxy><hashTree>\n"
+                + "      <HeaderManager testname=\"Headers\" enabled=\"true\"><collectionProp name=\"HeaderManager.headers\">\n"
+                + "        <elementProp name=\"X-Old\" elementType=\"Header\"><stringProp name=\"Header.name\">X-Old</stringProp><stringProp name=\"Header.value\">1</stringProp></elementProp>\n"
+                + "        <elementProp name=\"X-Api\" elementType=\"Header\"><stringProp name=\"Header.name\">X-Api</stringProp><stringProp name=\"Header.value\">v1</stringProp></elementProp>\n"
+                + "      </collectionProp></HeaderManager><hashTree/>\n"
+                + "    </hashTree>\n"
+                + "    <HTTPSamplerProxy testname=\"Old Legacy Call\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/legacy</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">DELETE</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "  </hashTree>\n"
+                + "  <TransactionController testname=\"02_Other\" enabled=\"true\"/><hashTree>\n"
+                + "    <HTTPSamplerProxy testname=\"Unrelated\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/other</stringProp><stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "  </hashTree>\n"
+                + "</hashTree></hashTree></hashTree></jmeterTestPlan>";
+
+        String cmpXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<jmeterTestPlan version=\"1.2\" properties=\"5.0\" jmeter=\"5.6.3\"><hashTree>\n"
+                + "<TestPlan testname=\"Compare\" enabled=\"true\"/><hashTree>\n"
+                + "<ThreadGroup testname=\"TG_Main\" enabled=\"true\"/><hashTree>\n"
+                + "  <TransactionController testname=\"01_Checkout\" enabled=\"true\"/><hashTree>\n"
+                + "    <HTTPSamplerProxy testname=\"Submit Order\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.protocol\">https</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.domain\">api.example.com</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v2/checkout</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "      <boolProp name=\"HTTPSampler.postBodyRaw\">true</boolProp>\n"
+                + "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "        <elementProp name=\"\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.value\">{\"amount\":200,\"newField\":\"y\"}</stringProp></elementProp>\n"
+                + "      </collectionProp></elementProp>\n"
+                + "    </HTTPSamplerProxy><hashTree>\n"
+                + "      <HeaderManager testname=\"Headers\" enabled=\"true\"><collectionProp name=\"HeaderManager.headers\">\n"
+                + "        <elementProp name=\"X-New\" elementType=\"Header\"><stringProp name=\"Header.name\">X-New</stringProp><stringProp name=\"Header.value\">2</stringProp></elementProp>\n"
+                + "        <elementProp name=\"X-Api\" elementType=\"Header\"><stringProp name=\"Header.name\">X-Api</stringProp><stringProp name=\"Header.value\">v2</stringProp></elementProp>\n"
+                + "      </collectionProp></HeaderManager><hashTree/>\n"
+                + "    </hashTree>\n"
+                + "    <HTTPSamplerProxy testname=\"New Coupon Check\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v2/coupon</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "  </hashTree>\n"
+                + "</hashTree></hashTree></hashTree></jmeterTestPlan>";
+
+        File f1 = new File(tmp, "b.jmx");
+        File f2 = new File(tmp, "c.jmx");
+        Files.write(f1.toPath(), baseXml.getBytes(StandardCharsets.UTF_8));
+        Files.write(f2.toPath(), cmpXml.getBytes(StandardCharsets.UTF_8));
+
+        JmxScript baseSub = JmxScript.fromFile(f1).subset("TG_Main", "01_Checkout");
+        JmxScript cmpSub = JmxScript.fromFile(f2).subset("TG_Main", "01_Checkout");
+        assertEquals(2, baseSub.samplers.size());
+        assertEquals(2, cmpSub.samplers.size());
+
+        Options opts = new Options();
+        opts.matchByNameWhenUnmatched = true;
+        CompareResult scoped = JmxCompare.compare(baseSub, cmpSub, opts);
+
+        File csv = new File(tmp, "changes.csv");
+        scoped.exportChangesCsv(csv);
+        List<String> lines = Files.readAllLines(csv.toPath(), StandardCharsets.UTF_8);
+        assertEquals("\"Thread Name,Transaction Name,Action,Details\"".replace("\"", ""), lines.get(0));
+        String body = String.join("\n", lines);
+        assertTrue(body.contains("\"remove\""), "Should report remove action");
+        assertTrue(body.contains("\"add\""), "Should report add action");
+        assertTrue(body.contains("\"changes\""), "Should report changes action");
+        assertTrue(body.contains("Method changed: GET -> POST"), "Should report Method change");
+        assertTrue(body.contains("Path changed: /api/v1/checkout -> /api/v2/checkout"), "Should report Path change");
+        assertTrue(body.contains("Removed header 'X-Old'"), "Should report removed header");
+        assertTrue(body.contains("Added header 'X-New'"), "Should report added header");
+        assertTrue(body.contains("Header 'X-Api' changed: v1 -> v2"), "Should report changed header");
+        assertTrue(body.contains("Removed payload '$.oldField'"), "Should report removed payload param");
+        assertTrue(body.contains("Added payload '$.newField'"), "Should report added payload param");
+        assertTrue(body.contains("Removed sampler 'Old Legacy Call'"), "Should report removed sampler");
+        assertTrue(body.contains("Added new API 'New Coupon Check'"), "Should report added API");
+    }
+
+    @Test
+    void separatesDuplicateThreadGroupsAndAvoidsFalseNameMatches(@TempDir File tmp) throws Exception {
+        String baseXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<jmeterTestPlan version=\"1.2\" properties=\"5.0\" jmeter=\"5.6.3\"><hashTree>\n"
+                + "<TestPlan testname=\"Base\" enabled=\"true\"/><hashTree>\n"
+                + "<ThreadGroup testname=\"Thread Group\" enabled=\"true\"/><hashTree>\n"
+                + "  <HTTPSamplerProxy testname=\"HTTP Request\" enabled=\"true\">\n"
+                + "    <stringProp name=\"HTTPSampler.path\">/api/v1/direct</stringProp><stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "  </HTTPSamplerProxy><hashTree/>\n"
+                + "  <TransactionController testname=\"01_Pay\" enabled=\"true\"/><hashTree>\n"
+                + "    <HTTPSamplerProxy testname=\"HTTP Request\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/old-only</stringProp><stringProp name=\"HTTPSampler.method\">DELETE</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "  </hashTree>\n"
+                + "</hashTree>\n"
+                + "<ThreadGroup testname=\"Thread Group\" enabled=\"true\"/><hashTree>\n"
+                + "  <HTTPSamplerProxy testname=\"Old_Users_Name\" enabled=\"true\">\n"
+                + "    <stringProp name=\"HTTPSampler.path\">/api/v1/users</stringProp><stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "  </HTTPSamplerProxy><hashTree/>\n"
+                + "</hashTree>\n"
+                + "</hashTree></hashTree></jmeterTestPlan>";
+
+        String cmpXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<jmeterTestPlan version=\"1.2\" properties=\"5.0\" jmeter=\"5.6.3\"><hashTree>\n"
+                + "<TestPlan testname=\"Compare\" enabled=\"true\"/><hashTree>\n"
+                + "<ThreadGroup testname=\"Thread Group\" enabled=\"true\"/><hashTree>\n"
+                + "  <HTTPSamplerProxy testname=\"Rec_Users_1\" enabled=\"true\">\n"
+                + "    <stringProp name=\"HTTPSampler.path\">/api/v1/users</stringProp><stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "  </HTTPSamplerProxy><hashTree/>\n"
+                + "  <TransactionController testname=\"01_Pay\" enabled=\"true\"/><hashTree>\n"
+                + "    <HTTPSamplerProxy testname=\"HTTP Request\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v2/coupon-new</stringProp><stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "  </hashTree>\n"
+                + "</hashTree></hashTree></hashTree></jmeterTestPlan>";
+
+        File fb = new File(tmp, "dup-base.jmx");
+        File fc = new File(tmp, "dup-cmp.jmx");
+        Files.write(fb.toPath(), baseXml.getBytes(StandardCharsets.UTF_8));
+        Files.write(fc.toPath(), cmpXml.getBytes(StandardCharsets.UTF_8));
+
+        JmxScript baseScript = JmxScript.fromFile(fb);
+        assertEquals(2, baseScript.threadGroupFilters.size());
+        assertEquals("Thread Group (#1)", baseScript.threadGroupFilters.get(0));
+        assertEquals("Thread Group (#2)", baseScript.threadGroupFilters.get(1));
+        assertEquals(2, baseScript.subset("Thread Group (#1)", "All Transactions").samplers.size());
+        assertEquals(1, baseScript.subset("Thread Group (#2)", "All Transactions").samplers.size());
+
+        // Under TG #1 / 01_Pay: DELETE /api/v1/old-only vs POST /api/v2/coupon-new BOTH named "HTTP Request" -> must NOT false-match!
+        JmxScript cmpScript = JmxScript.fromFile(fc);
+        Options opts = new Options();
+        opts.matchByNameWhenUnmatched = true;
+        CompareResult noFalse = JmxCompare.compare(
+                baseScript.subset("Thread Group (#1)", "01_Pay"),
+                cmpScript.subset("Thread Group", "01_Pay"),
+                opts);
+        assertEquals(1, noFalse.removedApis);
+        assertEquals(1, noFalse.addedApis);
+        assertEquals(0, noFalse.modifiedApis + noFalse.valueChangedApis);
+
+        // Under TG #2: "Old_Users_Name" GET /api/v1/users vs "Rec_Users_1" GET /api/v1/users -> matches cleanly despite different names!
+        CompareResult renamedMatch = JmxCompare.compare(
+                baseScript.subset("Thread Group (#2)", "All Transactions"),
+                cmpScript.subset("Thread Group", "All Transactions"),
+                opts);
+        assertTrue(renamedMatch.diffs.stream().anyMatch(d -> d.status == Status.MATCHED
+                && d.enhanced != null && "Old_Users_Name".equals(d.enhanced.name)
+                && d.recorded != null && "Rec_Users_1".equals(d.recorded.name)));
+    }
+
+    @Test
+    void loadsAllSameNamedThreadGroupsIncludingDummySamplersOutsideTransactions(@TempDir File tmp) throws Exception {
+        String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<jmeterTestPlan version=\"1.2\" properties=\"5.0\" jmeter=\"5.6.3\"><hashTree>\n"
+                + "<TestPlan testname=\"Plan\" enabled=\"true\"/><hashTree>\n"
+                + "<ThreadGroup testname=\"Thread Group\" enabled=\"true\"/><hashTree>\n"
+                + "  <kg.apc.jmeter.samplers.DummySampler testname=\"jp@gc - Dummy Sampler1\" enabled=\"true\">\n"
+                + "    <stringProp name=\"REQUEST_DATA\">hello</stringProp><stringProp name=\"URL\"></stringProp>\n"
+                + "  </kg.apc.jmeter.samplers.DummySampler><hashTree/>\n"
+                + "  <kg.apc.jmeter.samplers.DummySampler testname=\"jp@gc - Dummy Sampler2\" enabled=\"true\">\n"
+                + "    <stringProp name=\"REQUEST_DATA\">world</stringProp><stringProp name=\"URL\"></stringProp>\n"
+                + "  </kg.apc.jmeter.samplers.DummySampler><hashTree/>\n"
+                + "</hashTree>\n"
+                + "<ThreadGroup testname=\"Thread Group\" enabled=\"true\"/><hashTree>\n"
+                + "  <TransactionController testname=\"01_Auth\" enabled=\"true\"/><hashTree>\n"
+                + "    <HTTPSamplerProxy testname=\"POST Login\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/login</stringProp><stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "  </hashTree>\n"
+                + "</hashTree>\n"
+                + "</hashTree></hashTree></jmeterTestPlan>";
+        File f = new File(tmp, "dummy-dup.jmx");
+        Files.write(f.toPath(), xml.getBytes(StandardCharsets.UTF_8));
+
+        JmxScript s = JmxScript.fromFile(f);
+        assertEquals(2, s.threadGroupFilters.size());
+        assertEquals("Thread Group (#1)", s.threadGroupFilters.get(0));
+        assertEquals("Thread Group (#2)", s.threadGroupFilters.get(1));
+        assertEquals(2, s.subset("Thread Group (#1)", "All Transactions").samplers.size());
+        assertTrue(s.transactionsForThreadGroup("Thread Group (#1)").isEmpty());
+        assertEquals(1, s.subset("Thread Group (#2)", "01_Auth").samplers.size());
+        assertEquals(java.util.Collections.singletonList("01_Auth"), s.transactionsForThreadGroup("Thread Group (#2)"));
+    }
+
+    @Test
+    void ignoresPathVariablesAndVariableValuesInJsonXmlGraphQlPayloads(@TempDir File tmp) throws Exception {
+        String baseXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<jmeterTestPlan version=\"1.2\" properties=\"5.0\" jmeter=\"5.6.3\"><hashTree>\n"
+                + "<TestPlan testname=\"Base\" enabled=\"true\"/><hashTree>\n"
+                + "<ThreadGroup testname=\"TG\" enabled=\"true\"/><hashTree>\n"
+                + "  <TransactionController testname=\"TX\" enabled=\"true\"/><hashTree>\n"
+                + "    <HTTPSamplerProxy testname=\"Login Mobile\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.protocol\">https</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.domain\">${host}</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/change/login/v1/${mobile}/api</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "      <boolProp name=\"HTTPSampler.postBodyRaw\">true</boolProp>\n"
+                + "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "        <elementProp name=\"\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.value\">{\"user\":\"${userVar}\",\"env\":\"qa\"}</stringProp></elementProp>\n"
+                + "      </collectionProp></elementProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"XML Order\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/xml-order</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "      <boolProp name=\"HTTPSampler.postBodyRaw\">true</boolProp>\n"
+                + "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "        <elementProp name=\"\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.value\">&lt;order&gt;&lt;id&gt;${orderId}&lt;/id&gt;&lt;env&gt;qa&lt;/env&gt;&lt;/order&gt;</stringProp></elementProp>\n"
+                + "      </collectionProp></elementProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"GraphQL User\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/graphql</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "      <boolProp name=\"HTTPSampler.postBodyRaw\">true</boolProp>\n"
+                + "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "        <elementProp name=\"\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.value\">{\"query\":\"query { user(id: \\\"${uid}\\\") { name } }\",\"variables\":{\"id\":\"${uid}\"}}</stringProp></elementProp>\n"
+                + "      </collectionProp></elementProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "  </hashTree>\n"
+                + "</hashTree></hashTree></hashTree></jmeterTestPlan>";
+
+        String cmpXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<jmeterTestPlan version=\"1.2\" properties=\"5.0\" jmeter=\"5.6.3\"><hashTree>\n"
+                + "<TestPlan testname=\"Compare\" enabled=\"true\"/><hashTree>\n"
+                + "<ThreadGroup testname=\"TG\" enabled=\"true\"/><hashTree>\n"
+                + "  <TransactionController testname=\"TX\" enabled=\"true\"/><hashTree>\n"
+                + "    <HTTPSamplerProxy testname=\"Login Mobile\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.protocol\">https</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.domain\">api.example.com</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/change/login/v1/72196334/api</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "      <boolProp name=\"HTTPSampler.postBodyRaw\">true</boolProp>\n"
+                + "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "        <elementProp name=\"\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.value\">{\"user\":\"priya\",\"env\":\"prod\",\"promo\":\"SAVE10\"}</stringProp></elementProp>\n"
+                + "      </collectionProp></elementProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"XML Order\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/xml-order</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "      <boolProp name=\"HTTPSampler.postBodyRaw\">true</boolProp>\n"
+                + "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "        <elementProp name=\"\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.value\">&lt;order&gt;&lt;id&gt;9981&lt;/id&gt;&lt;env&gt;prod&lt;/env&gt;&lt;extra&gt;yes&lt;/extra&gt;&lt;/order&gt;</stringProp></elementProp>\n"
+                + "      </collectionProp></elementProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"GraphQL User\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/graphql</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "      <boolProp name=\"HTTPSampler.postBodyRaw\">true</boolProp>\n"
+                + "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "        <elementProp name=\"\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.value\">{\"query\":\"query { user(id: \\\"42\\\") { name } }\",\"variables\":{\"id\":\"42\"}}</stringProp></elementProp>\n"
+                + "      </collectionProp></elementProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "  </hashTree>\n"
+                + "</hashTree></hashTree></hashTree></jmeterTestPlan>";
+
+        File fb = new File(tmp, "v-base.jmx");
+        File fc = new File(tmp, "v-cmp.jmx");
+        Files.write(fb.toPath(), baseXml.getBytes(StandardCharsets.UTF_8));
+        Files.write(fc.toPath(), cmpXml.getBytes(StandardCharsets.UTF_8));
+
+        Options opts = new Options();
+        CompareResult res = JmxCompare.compare(JmxScript.fromFile(fb), JmxScript.fromFile(fc), opts);
+
+        // 1. Login Mobile: path variable matched, JSON ${userVar} stays NORMAL, promo ADDED, env CHANGED
+        SamplerDiff login = findByRecordedName(res, "Login Mobile");
+        assertNotNull(login);
+        assertEquals(Status.MODIFIED, login.status);
+        assertTrue(login.valueChanges.stream().noneMatch(c -> "Path".equals(c.location) || c.location.contains("user")));
+        JmxDiffBuilder.PairDiff loginUi = JmxDiffBuilder.buildDiff(login.enhanced, login.recorded, opts);
+        assertFalse(loginUi.urlChanged, "Variable path /change/login/v1/${mobile}/api vs /change/login/v1/72196334/api must match cleanly");
+        assertTrue(loginUi.rows.stream().noneMatch(r -> r.leftHighlight == JmxDiffBuilder.LineHighlight.CORRELATED));
+        assertTrue(loginUi.rows.stream().anyMatch(r -> r.leftText.contains("\"user\"") && r.leftHighlight == JmxDiffBuilder.LineHighlight.NORMAL));
+        assertTrue(loginUi.rows.stream().anyMatch(r -> r.leftText.contains("\"env\"") && r.leftHighlight == JmxDiffBuilder.LineHighlight.CHANGED));
+        assertTrue(loginUi.rows.stream().anyMatch(r -> r.rightText.contains("\"promo\"") && r.rightHighlight == JmxDiffBuilder.LineHighlight.ADDED));
+
+        // 2. XML Order: ${orderId} stays NORMAL, <env> CHANGED, <extra> ADDED
+        SamplerDiff xmlDiff = findByRecordedName(res, "XML Order");
+        assertNotNull(xmlDiff);
+        JmxDiffBuilder.PairDiff xmlUi = JmxDiffBuilder.buildDiff(xmlDiff.enhanced, xmlDiff.recorded, opts);
+        assertTrue(xmlUi.rows.stream().anyMatch(r -> r.leftText.contains("${orderId}") && r.leftHighlight == JmxDiffBuilder.LineHighlight.NORMAL));
+        assertTrue(xmlUi.rows.stream().anyMatch(r -> r.rightText.contains("<extra>") && r.rightHighlight == JmxDiffBuilder.LineHighlight.ADDED));
+
+        // 3. GraphQL User: ${uid} in query + variables ignored cleanly -> MATCHED!
+        SamplerDiff gqlDiff = findByRecordedName(res, "GraphQL User");
+        assertNotNull(gqlDiff);
+        assertEquals(Status.MATCHED, gqlDiff.status);
     }
 }
