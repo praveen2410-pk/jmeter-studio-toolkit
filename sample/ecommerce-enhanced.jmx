@@ -2,7 +2,6 @@
 <jmeterTestPlan version="1.2" properties="5.0" jmeter="5.6.3">
   <hashTree>
     <TestPlan guiclass="TestPlanGui" testclass="TestPlan" testname="E-Commerce Enhanced Plan">
-      <stringProp name="TestPlan.comments">Enhanced script with UDV, CSV, Extractors, and Correlation</stringProp>
       <elementProp name="TestPlan.user_defined_variables" elementType="Arguments" guiclass="ArgumentsPanel" testclass="Arguments" testname="User Defined Variables">
         <collectionProp name="Arguments.arguments">
           <elementProp name="baseHost" elementType="Argument">
@@ -17,6 +16,7 @@
           </elementProp>
         </collectionProp>
       </elementProp>
+      <stringProp name="TestPlan.comments">Enhanced script with UDV, CSV, Extractors, and Correlation</stringProp>
       <boolProp name="TestPlan.functional_mode">false</boolProp>
       <boolProp name="TestPlan.serialize_threadgroups">false</boolProp>
     </TestPlan>
@@ -33,7 +33,7 @@
         <stringProp name="shareMode">shareMode.all</stringProp>
       </CSVDataSet>
       <hashTree/>
-      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="TG_Checkout_Flow">
+      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="TG_Checkout_Flow" enabled="true">
         <intProp name="ThreadGroup.num_threads">10</intProp>
         <intProp name="ThreadGroup.ramp_time">5</intProp>
         <boolProp name="ThreadGroup.same_user_on_next_iteration">true</boolProp>
@@ -201,14 +201,14 @@
           </HTTPSamplerProxy>
           <hashTree/>
         </hashTree>
-        <TransactionController guiclass="TransactionControllerGui" testclass="TransactionController" testname="final">
+        <TransactionController guiclass="TransactionControllerGui" testclass="TransactionController" testname="final" enabled="true">
           <boolProp name="TransactionController.includeTimers">false</boolProp>
         </TransactionController>
         <hashTree>
           <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="HTTP Request-token">
-            <stringProp name="HTTPSampler.path">/token/541654${token}</stringProp>
+            <stringProp name="HTTPSampler.path">/token/54165474678</stringProp>
             <boolProp name="HTTPSampler.follow_redirects">true</boolProp>
-            <stringProp name="HTTPSampler.method">GET</stringProp>
+            <stringProp name="HTTPSampler.method">POST</stringProp>
             <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
             <boolProp name="HTTPSampler.postBodyRaw">false</boolProp>
             <elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments" testname="User Defined Variables">
@@ -244,7 +244,7 @@
             &quot;redirect_code&quot;: 0,&#xd;
             &quot;type&quot;: &quot;${test}&quot;,&#xd;
             &quot;new&quot;:&quot;43535&quot;,&#xd;
-            &quot;uid&quot;: &quot;${value1}&quot;,&#xd;
+            &quot;uid&quot;: &quot;NTI0MQ==&quot;,&#xd;
             &quot;__typename&quot;: &quot;ConfigurableProducs&quot;&#xd;
         }&#xd;
     }&#xd;
@@ -255,7 +255,7 @@
             </elementProp>
           </HTTPSamplerProxy>
           <hashTree/>
-          <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="HTTP Request-header" enabled="true">
+          <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="HTTP Request-header">
             <stringProp name="HTTPSampler.path">/token/54165474678</stringProp>
             <boolProp name="HTTPSampler.follow_redirects">true</boolProp>
             <stringProp name="HTTPSampler.method">GET</stringProp>
