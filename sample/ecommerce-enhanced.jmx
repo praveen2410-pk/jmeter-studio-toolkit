@@ -33,7 +33,7 @@
         <stringProp name="shareMode">shareMode.all</stringProp>
       </CSVDataSet>
       <hashTree/>
-      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="TG_Checkout_Flow" enabled="true">
+      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="TG_Checkout_Flow">
         <intProp name="ThreadGroup.num_threads">10</intProp>
         <intProp name="ThreadGroup.ramp_time">5</intProp>
         <boolProp name="ThreadGroup.same_user_on_next_iteration">true</boolProp>
@@ -48,7 +48,7 @@
           <boolProp name="TransactionController.includeTimers">false</boolProp>
         </TransactionController>
         <hashTree>
-          <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="POST Login">
+          <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="POST Login" enabled="true">
             <stringProp name="HTTPSampler.domain">${baseHost}</stringProp>
             <stringProp name="HTTPSampler.protocol">https</stringProp>
             <stringProp name="HTTPSampler.path">/api/v1/auth/login</stringProp>
@@ -191,6 +191,125 @@
           </HTTPSamplerProxy>
           <hashTree/>
         </hashTree>
+        <TransactionController guiclass="TransactionControllerGui" testclass="TransactionController" testname="final">
+          <boolProp name="TransactionController.includeTimers">false</boolProp>
+        </TransactionController>
+        <hashTree>
+          <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="HTTP Request-token" enabled="true">
+            <stringProp name="HTTPSampler.path">/token/54165474678</stringProp>
+            <boolProp name="HTTPSampler.follow_redirects">true</boolProp>
+            <stringProp name="HTTPSampler.method">GET</stringProp>
+            <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+            <boolProp name="HTTPSampler.postBodyRaw">false</boolProp>
+            <elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments" testname="User Defined Variables">
+              <collectionProp name="Arguments.arguments"/>
+            </elementProp>
+          </HTTPSamplerProxy>
+          <hashTree/>
+          <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="HTTP Request-method" enabled="true">
+            <stringProp name="HTTPSampler.path">/token/54165474678</stringProp>
+            <boolProp name="HTTPSampler.follow_redirects">true</boolProp>
+            <stringProp name="HTTPSampler.method">POST</stringProp>
+            <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+            <boolProp name="HTTPSampler.postBodyRaw">false</boolProp>
+            <elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments" testname="User Defined Variables">
+              <collectionProp name="Arguments.arguments"/>
+            </elementProp>
+          </HTTPSamplerProxy>
+          <hashTree/>
+          <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="HTTP Request-body" enabled="true">
+            <stringProp name="HTTPSampler.path">/token/54165474678</stringProp>
+            <boolProp name="HTTPSampler.follow_redirects">true</boolProp>
+            <stringProp name="HTTPSampler.method">GET</stringProp>
+            <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+            <boolProp name="HTTPSampler.postBodyRaw">true</boolProp>
+            <elementProp name="HTTPsampler.Arguments" elementType="Arguments">
+              <collectionProp name="Arguments.arguments">
+                <elementProp name="" elementType="HTTPArgument">
+                  <boolProp name="HTTPArgument.always_encode">false</boolProp>
+                  <stringProp name="Argument.value">{&#xd;
+    &quot;data&quot;: {&#xd;
+        &quot;route&quot;: {&#xd;
+            &quot;relative_url&quot;: &quot;apple-iphone-17-pro-max.html&quot;,&#xd;
+            &quot;redirect_code&quot;: 0,&#xd;
+            &quot;type&quot;: &quot;PRODUCT&quot;,&#xd;
+            &quot;uid&quot;: &quot;NTI0MQ==&quot;,&#xd;
+            &quot;__typename&quot;: &quot;ConfigurableProduct&quot;&#xd;
+        }&#xd;
+    }&#xd;
+}</stringProp>
+                  <stringProp name="Argument.metadata">=</stringProp>
+                </elementProp>
+              </collectionProp>
+            </elementProp>
+          </HTTPSamplerProxy>
+          <hashTree/>
+          <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="HTTP Request-header" enabled="true">
+            <stringProp name="HTTPSampler.path">/token/54165474678</stringProp>
+            <boolProp name="HTTPSampler.follow_redirects">true</boolProp>
+            <stringProp name="HTTPSampler.method">GET</stringProp>
+            <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+            <boolProp name="HTTPSampler.postBodyRaw">true</boolProp>
+            <elementProp name="HTTPsampler.Arguments" elementType="Arguments">
+              <collectionProp name="Arguments.arguments">
+                <elementProp name="" elementType="HTTPArgument">
+                  <boolProp name="HTTPArgument.always_encode">false</boolProp>
+                  <stringProp name="Argument.value">{&#xd;
+    &quot;data&quot;: {&#xd;
+        &quot;route&quot;: {&#xd;
+            &quot;relative_url&quot;: &quot;apple-iphone-17-pro-max.html&quot;,&#xd;
+            &quot;redirect_code&quot;: 0,&#xd;
+            &quot;type&quot;: &quot;PRODUCT&quot;,&#xd;
+            &quot;uid&quot;: &quot;NTI0MQ==&quot;,&#xd;
+            &quot;__typename&quot;: &quot;ConfigurableProduct&quot;&#xd;
+        }&#xd;
+    }&#xd;
+}</stringProp>
+                  <stringProp name="Argument.metadata">=</stringProp>
+                </elementProp>
+              </collectionProp>
+            </elementProp>
+          </HTTPSamplerProxy>
+          <hashTree>
+            <HeaderManager guiclass="HeaderPanel" testclass="HeaderManager" testname="HTTP Header Manager" enabled="true">
+              <collectionProp name="HeaderManager.headers">
+                <elementProp name="&quot;data&quot;" elementType="Header">
+                  <stringProp name="Header.name">&quot;data&quot;</stringProp>
+                  <stringProp name="Header.value">{</stringProp>
+                </elementProp>
+                <elementProp name="&quot;route&quot;" elementType="Header">
+                  <stringProp name="Header.name">&quot;route&quot;</stringProp>
+                  <stringProp name="Header.value">{</stringProp>
+                </elementProp>
+                <elementProp name="&quot;relative_url&quot;" elementType="Header">
+                  <stringProp name="Header.name">&quot;relative_url&quot;</stringProp>
+                  <stringProp name="Header.value">&quot;apple-iphone-17-pro-max.html&quot;,</stringProp>
+                </elementProp>
+                <elementProp name="&quot;redirect_code&quot;" elementType="Header">
+                  <stringProp name="Header.name">&quot;redirect_code&quot;</stringProp>
+                  <stringProp name="Header.value">0,</stringProp>
+                </elementProp>
+                <elementProp name="&quot;type&quot;" elementType="Header">
+                  <stringProp name="Header.name">&quot;type&quot;</stringProp>
+                  <stringProp name="Header.value">&quot;PRODUCT&quot;,</stringProp>
+                </elementProp>
+                <elementProp name="&quot;uid&quot;" elementType="Header">
+                  <stringProp name="Header.name">&quot;uid&quot;</stringProp>
+                  <stringProp name="Header.value">&quot;NTI0MQ==&quot;,</stringProp>
+                </elementProp>
+                <elementProp name="&quot;__typename&quot;" elementType="Header">
+                  <stringProp name="Header.name">&quot;__typename&quot;</stringProp>
+                  <stringProp name="Header.value">&quot;ConfigurableProduct&quot;</stringProp>
+                </elementProp>
+                <elementProp name="" elementType="Header">
+                  <stringProp name="Header.name">versin</stringProp>
+                  <stringProp name="Header.value">v1.0.1</stringProp>
+                </elementProp>
+              </collectionProp>
+            </HeaderManager>
+            <hashTree/>
+          </hashTree>
+        </hashTree>
       </hashTree>
       <ResultCollector guiclass="StatVisualizer" testclass="ResultCollector" testname="Aggregate Report" enabled="true">
         <boolProp name="ResultCollector.error_logging">false</boolProp>
@@ -266,7 +385,7 @@
         <stringProp name="filename"></stringProp>
       </ResultCollector>
       <hashTree/>
-      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="Thread Group">
+      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="Thread Group" enabled="true">
         <intProp name="ThreadGroup.num_threads">1</intProp>
         <intProp name="ThreadGroup.ramp_time">1</intProp>
         <boolProp name="ThreadGroup.same_user_on_next_iteration">true</boolProp>
