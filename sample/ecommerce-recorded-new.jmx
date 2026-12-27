@@ -322,8 +322,41 @@
             </elementProp>
           </HTTPSamplerProxy>
           <hashTree>
-            <HeaderManager guiclass="HeaderPanel" testclass="HeaderManager" testname="HTTP Header Manager" enabled="true">
-              <collectionProp name="HeaderManager.headers"/>
+            <HeaderManager guiclass="HeaderPanel" testclass="HeaderManager" testname="HTTP Header Manager">
+              <collectionProp name="HeaderManager.headers">
+                <elementProp name="&quot;data&quot;" elementType="Header">
+                  <stringProp name="Header.name">&quot;data&quot;</stringProp>
+                  <stringProp name="Header.value">{</stringProp>
+                </elementProp>
+                <elementProp name="&quot;route&quot;" elementType="Header">
+                  <stringProp name="Header.name">&quot;route&quot;</stringProp>
+                  <stringProp name="Header.value">{</stringProp>
+                </elementProp>
+                <elementProp name="&quot;relative_url&quot;" elementType="Header">
+                  <stringProp name="Header.name">&quot;relative_url&quot;</stringProp>
+                  <stringProp name="Header.value">&quot;apple-iphone-17-pro-max.html&quot;,</stringProp>
+                </elementProp>
+                <elementProp name="&quot;redirect_code&quot;" elementType="Header">
+                  <stringProp name="Header.name">&quot;redirect_code&quot;</stringProp>
+                  <stringProp name="Header.value">0,</stringProp>
+                </elementProp>
+                <elementProp name="&quot;type&quot;" elementType="Header">
+                  <stringProp name="Header.name">&quot;type&quot;</stringProp>
+                  <stringProp name="Header.value">&quot;PRODUCT&quot;,</stringProp>
+                </elementProp>
+                <elementProp name="&quot;uid&quot;" elementType="Header">
+                  <stringProp name="Header.name">&quot;uid&quot;</stringProp>
+                  <stringProp name="Header.value">&quot;NTI0MQ==&quot;,</stringProp>
+                </elementProp>
+                <elementProp name="&quot;__typename&quot;" elementType="Header">
+                  <stringProp name="Header.name">&quot;__typename&quot;</stringProp>
+                  <stringProp name="Header.value">&quot;ConfigurableProduct&quot;</stringProp>
+                </elementProp>
+                <elementProp name="" elementType="Header">
+                  <stringProp name="Header.name">versin</stringProp>
+                  <stringProp name="Header.value">v1.0.1</stringProp>
+                </elementProp>
+              </collectionProp>
             </HeaderManager>
             <hashTree/>
           </hashTree>
