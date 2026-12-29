@@ -8,7 +8,6 @@ import com.studio.jmeter.git.JmxAutoBackupHook;
 import com.studio.jmeter.mapper.VisualMapperFrame;
 import com.studio.jmeter.remote.RemoteManagerMenu;
 import com.studio.jmeter.sla.SlaHighlighterInstaller;
-import com.studio.jmeter.ui.Gui;
 import com.studio.jmeter.ui.JmxTreeUndoManager;
 import com.studio.jmeter.ui.LargePayloadOptimizer;
 import com.studio.jmeter.ui.LiquidGlassInstaller;
@@ -70,20 +69,6 @@ public class StudioMenu implements MenuCreator {
         add(m, "Visual Mapper", KeyStroke.getKeyStroke(KeyEvent.VK_M, mask), new Runnable() { public void run() { VisualMapperFrame.open(); } });
         add(m, "Compare JMX", KeyStroke.getKeyStroke(KeyEvent.VK_D, mask), new Runnable() { public void run() { JmxCompareDialog.open(); } });
         add(m, "Git & JMX Backup", KeyStroke.getKeyStroke(KeyEvent.VK_G, mask), new Runnable() { public void run() { GitBackupDialog.open(); } });
-        m.addSeparator();
-        add(m, "About Studio plugin", null, new Runnable() {
-            public void run() {
-                Gui.info(Gui.frame(), "Studio JMeter Plugin 1.0.0\n\n"
-                        + "Top Menu (Studio):\n"
-                        + "  - Variable Inspector (Ctrl+Alt+I) | Visual Mapper (Ctrl+Alt+M) | Compare JMX (Ctrl+Alt+D) | Git & JMX Backup (Ctrl+Alt+G)\n\n"
-                        + "Right-Click & Editor Tools:\n"
-                        + "  - Studio: Beautifier & Linter, Variables (${ / Ctrl+Space auto-complete), Correlation, Ctrl+Z / Ctrl+Y Undo & Redo\n"
-                        + "  - Tree: Name Alignment, Transaction Child Prefixing, Dynamic Pacing Setup\n"
-                        + "  - Search & Listeners: Enhanced Ctrl+F Search, SLA Highlighter, Table Copy/Edit\n\n"
-                        + "Options & Tools:\n"
-                        + "  - Remote System Manager | Dark Liquid Glass (Look & Feel) | Tamil Language");
-            }
-        });
         return m;
     }
 
