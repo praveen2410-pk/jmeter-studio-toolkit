@@ -10,7 +10,7 @@
       <boolProp name="TestPlan.serialize_threadgroups">false</boolProp>
     </TestPlan>
     <hashTree>
-      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="Recorded Thread Group">
+      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="Recorded Thread Group" enabled="true">
         <intProp name="ThreadGroup.num_threads">1</intProp>
         <intProp name="ThreadGroup.ramp_time">1</intProp>
         <boolProp name="ThreadGroup.same_user_on_next_iteration">true</boolProp>
@@ -21,9 +21,9 @@
         </elementProp>
       </ThreadGroup>
       <hashTree>
-        <RecordingController guiclass="RecordController" testclass="RecordingController" testname="Recording Controller"/>
+        <RecordingController guiclass="RecordController" testclass="RecordingController" testname="Recording Controller" enabled="true"/>
         <hashTree>
-          <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="POST Login">
+          <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="POST Login" enabled="true">
             <stringProp name="HTTPSampler.domain">api.shopdemo.local</stringProp>
             <stringProp name="HTTPSampler.protocol">https</stringProp>
             <stringProp name="HTTPSampler.path">/api/v1/auth/login</stringProp>
@@ -69,7 +69,7 @@
             </elementProp>
           </HTTPSamplerProxy>
           <hashTree/>
-          <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="POST Apply Coupon">
+          <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="POST Apply Coupon" enabled="true">
             <stringProp name="HTTPSampler.domain">api.shopdemo.local</stringProp>
             <stringProp name="HTTPSampler.protocol">https</stringProp>
             <stringProp name="HTTPSampler.path">/api/v2/checkout/apply-coupon</stringProp>
@@ -120,7 +120,7 @@
           </HTTPSamplerProxy>
           <hashTree/>
         </hashTree>
-        <ResultCollector guiclass="ViewResultsFullVisualizer" testclass="ResultCollector" testname="View Results Tree">
+        <ResultCollector guiclass="ViewResultsFullVisualizer" testclass="ResultCollector" testname="View Results Tree" enabled="true">
           <boolProp name="ResultCollector.error_logging">false</boolProp>
           <objProp>
             <name>saveConfig</name>
@@ -192,21 +192,6 @@
             </value>
           </objProp>
           <stringProp name="filename"></stringProp>
-          <stringProp name="Studio.customColumns">label	Label	1	0		LATEST
-samples	# Samples	1	0		LATEST
-average	Average	1	0		LATEST
-median	Median	1	0		LATEST
-pct1	90% Line	1	0		LATEST
-pct2	95% Line	1	0		LATEST
-pct3	99% Line	1	0		LATEST
-min	Min	1	0		LATEST
-max	Max	1	0		LATEST
-error_pct	Error %	1	0		LATEST
-success_count	Success Count	0	0		LATEST
-fail_count	Fail Count	1	0		LATEST
-throughput	Throughput	1	0		LATEST
-received_kb	Received KB/sec	1	0		LATEST
-sent_kb	Sent KB/sec	1	0		LATEST</stringProp>
         </ResultCollector>
         <hashTree/>
       </hashTree>
