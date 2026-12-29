@@ -1,4 +1,5 @@
 *.jtl
 *.log
+*.csv
 backups/
 .studio-backups/
