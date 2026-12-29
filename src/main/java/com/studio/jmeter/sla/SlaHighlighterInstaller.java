@@ -103,7 +103,13 @@ public final class SlaHighlighterInstaller {
                             SwingUtilities.invokeLater(new Runnable() {
                                 @Override public void run() {
                                     GuiPackage g = GuiPackage.getInstance();
-                                    if (g != null && g.getCurrentGui() instanceof Component) {
+                                    if (g == null) return;
+                                    org.apache.jmeter.gui.tree.JMeterTreeNode node = g.getCurrentNode();
+                                    if (node != null && node.getTestElement() != null) {
+                                        String cls = node.getTestElement().getClass().getName();
+                                        if (!cls.endsWith("ResultCollector")) return;
+                                    }
+                                    if (g.getCurrentGui() instanceof Component) {
                                         Component gui = (Component) g.getCurrentGui();
                                         if (gui instanceof StatVisualizer || gui instanceof SummaryReport) {
                                             enhanceVisualizer(gui);

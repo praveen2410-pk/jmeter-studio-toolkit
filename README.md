@@ -75,15 +75,21 @@ Manage distributed JMeter remote hosts with Master IP display and live status ch
 ![Remote System Manager](sample/sample_Image/f16.png)
 
 ### 13. Compare JMX (`Ctrl+Alt+D`)
-- **Compare JMX**: Transaction-aware `.jmx` diffing, auto-correlate merge, and CSV export
+Side-by-side **Base Script** vs **Compare Script** diffing with Thread Group and Transaction filters, color-highlighted `[NEW]` / `[CHANGED]` / `[REMOVED]` samplers (ignoring `${variable}` placeholders), **Merge to Base**, and **Export Changes** (CSV).
 
-  ### 14. Custom Aggregate report
+![Compare JMX](sample/sample_Image/f18.png)
 
+### 14. Custom Aggregate Report
+Click **Custom Columns** on the Aggregate Report to show, hide, and reorder columns (drag or arrow buttons), including **Success Count** and **Fail Count**, with **Apply** and **Reset Default**.
 
-### 15. Optimize the lrafe Payload load UI and progress bar
+![Custom Aggregate Report](sample/sample_Image/f19.png)
 
+### 15. Large Payload Load UI & Progress Bar
+Prevents UI freezes when viewing large sampler payloads or JSON responses (tested up to 100 MB+) by disabling slow wrapping/plain-text layout modes and using a fast `PlainView` UI. Displays a non-blocking progress bar with **Cancel** right after the `?` toolbar icon — accidental clicks can be cancelled or switched immediately without breaking Undo/Redo.
 
-  ### Other Additional Features
+![Large Payload Load UI & Progress Bar](sample/sample_Image/f20.png)
+
+### Other Additional Features
 - **Dark Liquid Glass** (`Options > Look and Feel`): Opt-in frosted dark theme with capsule inputs and semantic toolbar pills.
 - **Tamil Language** (`Options > Choose Language`): Tamil (`தமிழ்`) localization with Tamil-capable font fallback.
 

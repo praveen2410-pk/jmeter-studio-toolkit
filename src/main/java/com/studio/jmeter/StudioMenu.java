@@ -10,6 +10,7 @@ import com.studio.jmeter.remote.RemoteManagerMenu;
 import com.studio.jmeter.sla.SlaHighlighterInstaller;
 import com.studio.jmeter.ui.Gui;
 import com.studio.jmeter.ui.JmxTreeUndoManager;
+import com.studio.jmeter.ui.LargePayloadOptimizer;
 import com.studio.jmeter.ui.LiquidGlassInstaller;
 import com.studio.jmeter.ui.SearchTreeEnhancer;
 import com.studio.jmeter.ui.TamilLanguageMenu;
@@ -60,6 +61,7 @@ public class StudioMenu implements MenuCreator {
                 LiquidGlassInstaller.install();
                 JmxAutoBackupHook.install();
                 JmxTreeUndoManager.install();
+                LargePayloadOptimizer.install();
             }
         });
         JMenu m = new JMenu("Studio");

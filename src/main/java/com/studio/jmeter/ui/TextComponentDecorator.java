@@ -3,6 +3,7 @@ package com.studio.jmeter.ui;
 import com.studio.jmeter.beautify.Beautifier;
 import com.studio.jmeter.beautify.Beautifier.Language;
 import com.studio.jmeter.beautify.FormatException;
+import com.studio.jmeter.beautify.Issue;
 import com.studio.jmeter.beautify.Json;
 import com.studio.jmeter.beautify.Linter;
 import com.studio.jmeter.vars.FunctionVariables;
@@ -117,6 +118,7 @@ public final class TextComponentDecorator implements AWTEventListener {
         if (c.isEditable() && !(c instanceof JPasswordField)) {
             TextUndoSupport.attach(c);
         }
+        LargePayloadOptimizer.optimizeEditor(c);
         if (c.getClientProperty(KEY) != null) return;
         c.putClientProperty(KEY, Boolean.TRUE);
         JPopupMenu pm = c.getComponentPopupMenu();
@@ -168,7 +170,7 @@ public final class TextComponentDecorator implements AWTEventListener {
         final String selText = sel ? c.getSelectedText() : "";
         final String scope = sel ? "selection" : "all";
         final Language forced = (Language) c.getClientProperty(LANG);
-        final Language detected = Beautifier.detect(sel ? selText : c.getText());
+        final Language detected = detectComponentLanguage(c, sel, selText);
         final Language active = forced != null ? forced : detected;
 
         // ---- Beautifier
@@ -302,43 +304,140 @@ public final class TextComponentDecorator implements AWTEventListener {
         }
     }
 
+    private static Language detectComponentLanguage(JTextComponent c, boolean sel, String selText) {
+        if (sel) {
+            return Beautifier.detectFast(selText);
+        }
+        Document doc = c.getDocument();
+        if (doc != null && doc.getLength() > 65_536) {
+            try {
+                String head = doc.getText(0, Math.min(doc.getLength(), 16_384));
+                return Beautifier.detectFast(head + "\n/*__large__*/");
+            } catch (BadLocationException ignore) { }
+        }
+        return Beautifier.detectFast(c.getText());
+    }
+
     private static Language languageFor(JTextComponent c, String text) {
         Language forced = (Language) c.getClientProperty(LANG);
         return forced != null ? forced : Beautifier.detect(text);
     }
 
-    private static void validate(JTextComponent c, int s, int e, boolean sel) {
-        String all = c.getText();
-        int from = sel ? s : 0, to = sel ? e : all.length();
-        String text = all.substring(from, to);
+    private static void validate(final JTextComponent c, final int s, final int e, final boolean sel) {
+        final String all = c.getText();
+        final int from = sel ? s : 0, to = sel ? e : all.length();
+        final String text = all.substring(from, to);
         if (text.trim().isEmpty()) { Toast.show(c, "Nothing to validate"); return; }
-        Language lang = languageFor(c, text);
-        if (Linter.lint(text, lang).isEmpty()) { Toast.show(c, "Valid " + lang.label + " - no problems found"); return; }
-        ValidateDialog.open(c, lang, from, to, !sel);
+
+        final Language forced = (Language) c.getClientProperty(LANG);
+        if (text.length() < LargePayloadOptimizer.LARGE_TEXT_THRESHOLD) {
+            Language lang = forced != null ? forced : Beautifier.detect(text);
+            if (Linter.lint(text, lang).isEmpty()) { Toast.show(c, "Valid " + lang.label + " - no problems found"); return; }
+            ValidateDialog.open(c, lang, from, to, !sel);
+            return;
+        }
+
+        final int expectedDocLen = all.length();
+        final int expectedEpoch = TextUndoSupport.currentTreeEpoch();
+        AsyncWork.run(c, "Validating large payload...", new AsyncWork.BackgroundTask<Object[]>() {
+            @Override public Object[] run(AsyncWork.CancelToken token) {
+                if (token.isCancelled()) return null;
+                Language lang = forced != null ? forced : Beautifier.detect(text);
+                if (token.isCancelled()) return null;
+                java.util.List<Issue> issues = Linter.lint(text, lang);
+                return new Object[]{lang, issues};
+            }
+        }, new AsyncWork.Consumer<Object[]>() {
+            @SuppressWarnings("unchecked")
+            @Override public void accept(Object[] res) {
+                if (res == null || !c.isShowing()) return;
+                if (TextUndoSupport.currentTreeEpoch() != expectedEpoch || c.getDocument().getLength() != expectedDocLen) return;
+                Language lang = (Language) res[0];
+                java.util.List<Issue> issues = (java.util.List<Issue>) res[1];
+                if (issues.isEmpty()) { Toast.show(c, "Valid " + lang.label + " - no problems found"); return; }
+                ValidateDialog.openWithIssues(c, lang, from, to, !sel, issues);
+            }
+        }, new AsyncWork.Consumer<Exception>() {
+            @Override public void accept(Exception ex) {
+                JOptionPane.showMessageDialog(c, "Could not validate payload: " + ex.getMessage(), "Studio Beautifier", JOptionPane.WARNING_MESSAGE);
+            }
+        });
     }
 
-    private static void transform(JTextComponent c, Mode mode, int s, int e, boolean sel) {
-        String all = c.getText();
-        int from = sel ? s : 0, to = sel ? e : all.length();
-        String text = all.substring(from, to);
+    private static void transform(final JTextComponent c, final Mode mode, final int s, final int e, final boolean sel) {
+        final String all = c.getText();
+        final int from = sel ? s : 0, to = sel ? e : all.length();
+        final String text = all.substring(from, to);
         if (text.trim().isEmpty()) { Toast.show(c, "Nothing to format"); return; }
-        Language lang = languageFor(c, text);
+        final Language forced = (Language) c.getClientProperty(LANG);
+
+        if (text.length() < LargePayloadOptimizer.LARGE_TEXT_THRESHOLD) {
+            Language lang = forced != null ? forced : Beautifier.detect(text);
+            try {
+                applyTransformResult(c, mode, sel, from, to, text, computeTransformResult(mode, text, lang));
+            } catch (Exception ex) {
+                handleTransformError(c, s, e, sel, lang, ex);
+            }
+            return;
+        }
+
+        final int expectedDocLen = all.length();
+        final int expectedEpoch = TextUndoSupport.currentTreeEpoch();
+        String opLabel = mode == Mode.BEAUTIFY ? "Beautifying large payload..." : mode == Mode.COMPACT ? "Compacting large payload..." : "Copying formatted payload...";
+        AsyncWork.run(c, opLabel, new AsyncWork.BackgroundTask<String[]>() {
+            @Override public String[] run(AsyncWork.CancelToken token) throws Exception {
+                if (token.isCancelled()) return null;
+                Language lang = forced != null ? forced : Beautifier.detect(text);
+                if (token.isCancelled()) return null;
+                return computeTransformResult(mode, text, lang);
+            }
+        }, new AsyncWork.Consumer<String[]>() {
+            @Override public void accept(String[] res) {
+                if (res == null || !c.isShowing()) return;
+                if (!"COPY".equals(res[2]) && (TextUndoSupport.currentTreeEpoch() != expectedEpoch || c.getDocument().getLength() != expectedDocLen)) {
+                    return;
+                }
+                applyTransformResult(c, mode, sel, from, to, text, res);
+            }
+        }, new AsyncWork.Consumer<Exception>() {
+            @Override public void accept(Exception ex) {
+                handleTransformError(c, s, e, sel, forced != null ? forced : Beautifier.detectFast(text), ex);
+            }
+        });
+    }
+
+    private static String[] computeTransformResult(Mode mode, String text, Language lang) throws FormatException {
         String core = text.trim();
         int leadLen = text.indexOf(core.charAt(0));
         String lead = text.substring(0, leadLen), trail = text.substring(leadLen + core.length());
-        try {
-            if (mode == Mode.COPY) { Gui.copy(Beautifier.beautify(core, lang)); Toast.show(c, "Formatted " + lang.label + " copied"); return; }
-            String out = mode == Mode.BEAUTIFY ? Beautifier.beautify(core, lang) : Beautifier.minify(core, lang);
-            String result = lead + out + trail;
-            if (result.equals(text)) { Toast.show(c, mode == Mode.BEAUTIFY ? "Already formatted" : "Nothing to remove"); return; }
-            replace(c, from, to, result, mode == Mode.BEAUTIFY ? "Before beautify" : "Before compact");
-            if (sel) c.select(from, from + result.length());
-            Toast.show(c, (mode == Mode.BEAUTIFY ? "Beautified as " : "Extra spaces removed (") + lang.label + (mode == Mode.BEAUTIFY ? "" : ")"));
-        } catch (FormatException ex) {
+        if (mode == Mode.COPY) {
+            return new String[]{lang.name(), Beautifier.beautify(core, lang), "COPY"};
+        }
+        String out = mode == Mode.BEAUTIFY ? Beautifier.beautify(core, lang) : Beautifier.minify(core, lang);
+        return new String[]{lang.name(), lead + out + trail, "REPLACE"};
+    }
+
+    private static void applyTransformResult(JTextComponent c, Mode mode, boolean sel,
+            int from, int to, String text, String[] res) {
+        Language lang = Language.valueOf(res[0]);
+        String result = res[1];
+        if ("COPY".equals(res[2])) {
+            Gui.copy(result);
+            Toast.show(c, "Formatted " + lang.label + " copied");
+            return;
+        }
+        if (result.equals(text)) { Toast.show(c, mode == Mode.BEAUTIFY ? "Already formatted" : "Nothing to remove"); return; }
+        replace(c, from, to, result, mode == Mode.BEAUTIFY ? "Before beautify" : "Before compact");
+        if (sel) c.select(from, from + result.length());
+        Toast.show(c, (mode == Mode.BEAUTIFY ? "Beautified as " : "Extra spaces removed (") + lang.label + (mode == Mode.BEAUTIFY ? "" : ")"));
+    }
+
+    private static void handleTransformError(JTextComponent c, int s, int e, boolean sel, Language lang, Exception ex) {
+        if (ex instanceof FormatException) {
             int r = JOptionPane.showConfirmDialog(c, "This " + lang.label + " has a syntax problem, so it cannot be formatted:\n\n" + ex.getMessage()
                     + "\n\nOpen 'Validate & Fix' to see and correct the problems?", "Studio Beautifier", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
             if (r == JOptionPane.YES_OPTION) validate(c, s, e, sel);
-        } catch (RuntimeException ex) {
+        } else {
             JOptionPane.showMessageDialog(c, "Could not format as " + lang.label + ": " + ex, "Studio Beautifier", JOptionPane.WARNING_MESSAGE);
         }
     }

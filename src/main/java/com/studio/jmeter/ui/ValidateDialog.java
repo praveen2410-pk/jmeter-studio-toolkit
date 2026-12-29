@@ -46,10 +46,14 @@ final class ValidateDialog extends JDialog {
     private final JCheckBox warnings = new JCheckBox("Also fix style warnings (e.g. missing ;)", true);
 
     static void open(JTextComponent c, Language lang, int from, int to, boolean whole) {
-        new ValidateDialog(c, lang, from, to, whole).setVisible(true);
+        new ValidateDialog(c, lang, from, to, whole, null).setVisible(true);
     }
 
-    private ValidateDialog(JTextComponent c, Language lang, int from, int to, boolean whole) {
+    static void openWithIssues(JTextComponent c, Language lang, int from, int to, boolean whole, List<Issue> precomputed) {
+        new ValidateDialog(c, lang, from, to, whole, precomputed).setVisible(true);
+    }
+
+    private ValidateDialog(JTextComponent c, Language lang, int from, int to, boolean whole, List<Issue> precomputed) {
         super(SwingUtilities.getWindowAncestor(c), "Studio - Validate & Fix (" + lang.label + ")", ModalityType.MODELESS);
         this.c = c; this.lang = lang; this.from = from; this.to = to; this.whole = whole;
         msg.setEditable(false); msg.setLineWrap(true); msg.setWrapStyleWord(true); msg.setOpaque(false);
@@ -79,7 +83,11 @@ final class ValidateDialog extends JDialog {
         fixAll.addActionListener(new ActionListener() { public void actionPerformed(ActionEvent e) { fixEverything(); } });
         close.addActionListener(new ActionListener() { public void actionPerformed(ActionEvent e) { dispose(); } });
         addWindowListener(new WindowAdapter() { @Override public void windowClosed(WindowEvent e) { clearHighlight(); } });
-        relint();
+        if (precomputed != null) {
+            this.issues = new ArrayList<Issue>(precomputed);
+        } else {
+            relint();
+        }
         showIssue();
     }
 

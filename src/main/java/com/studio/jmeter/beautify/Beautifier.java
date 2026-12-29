@@ -25,6 +25,35 @@ public final class Beautifier {
 
     private Beautifier() { }
 
+    /**
+     * Fast language detection safe for large payloads on UI threads (avoids full JSON/XML DOM parses
+     * above 64 KB by using prefix and structural heuristics).
+     */
+    public static Language detectFast(String s) {
+        if (s == null || s.length() <= 65_536) {
+            return detect(s);
+        }
+        String sample = s.substring(0, 16_384).trim();
+        if (sample.isEmpty()) return Language.TEXT;
+        char c = sample.charAt(0);
+        if (c == '{' || c == '[') {
+            if (GQL_ANON.matcher(sample).matches() && !sample.contains("\":")) return Language.GRAPHQL;
+            if (sample.contains("\"") && sample.contains(":")) return Language.JSON;
+        }
+        if (c == '<') {
+            if (sample.startsWith("<?xml")) return Language.XML;
+            if (Pattern.compile("(?is)^<(!doctype\\s+html|html)\\b").matcher(sample).find()) return Language.HTML;
+            return Language.XML;
+        }
+        if (SQL_START.matcher(sample).matches()) return Language.SQL;
+        if (GQL_START.matcher(sample).matches()) return Language.GRAPHQL;
+        if (GROOVY.matcher(sample).find()) return Language.GROOVY;
+        if (JS.matcher(sample).find() && (sample.contains("{") || sample.contains("=>") || sample.contains(";"))) {
+            return Language.JAVASCRIPT;
+        }
+        return Language.TEXT;
+    }
+
     public static Language detect(String s) {
         String t = s == null ? "" : s.trim();
         if (t.isEmpty()) return Language.TEXT;

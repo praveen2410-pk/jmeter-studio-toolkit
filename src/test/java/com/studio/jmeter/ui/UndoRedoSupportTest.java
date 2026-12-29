@@ -211,6 +211,9 @@ class UndoRedoSupportTest {
                 "org.apache.jmeter.control.gui.LogicControllerGui",
                 "Controller1");
         model.addComponent(ctrl1, tgNode);
+        SwingUtilities.invokeAndWait(new Runnable() {
+            @Override public void run() { }
+        });
 
         org.apache.jmeter.testelement.TestElement ctrl2 = Gui.create(
                 "org.apache.jmeter.control.GenericController",

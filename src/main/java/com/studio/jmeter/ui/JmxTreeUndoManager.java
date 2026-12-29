@@ -583,7 +583,15 @@ public final class JmxTreeUndoManager {
                 appendElementFingerprint(((TestElementProperty) p).getElement(), sb);
                 sb.append(");");
             } else {
-                sb.append(p.getName()).append('=').append(p.getStringValue()).append(';');
+                String val = p.getStringValue();
+                sb.append(p.getName()).append('=');
+                if (val != null && val.length() > 4096) {
+                    sb.append("#len:").append(val.length()).append(':').append(val.hashCode())
+                      .append(':').append(val, 0, 64).append(':').append(val, val.length() - 64, val.length());
+                } else {
+                    sb.append(val);
+                }
+                sb.append(';');
             }
         }
     }

@@ -599,8 +599,13 @@ final class CorrelationSupport {
      */
     static ResponseHit findFirstInLoadedResults(String value) {
         if (value == null || value.isEmpty()) return null;
-        List<ResultEntry> results = collectLoadedSampleResults();
+        return findFirstInResults(value, collectLoadedSampleResults(), null);
+    }
+
+    private static ResponseHit findFirstInResults(String value, List<ResultEntry> results, AsyncWork.CancelToken token) {
+        if (value == null || value.isEmpty() || results == null) return null;
         for (ResultEntry re : results) {
+            if (token != null && token.isCancelled()) return null;
             String body = re.sampleResult.getResponseDataAsString();
             if (body != null && !body.isEmpty()) {
                 int idx = body.indexOf(value);
@@ -612,6 +617,7 @@ final class CorrelationSupport {
         }
         // Fallback: check response headers if not found in any response body
         for (ResultEntry re : results) {
+            if (token != null && token.isCancelled()) return null;
             String hdr = re.sampleResult.getResponseHeaders();
             if (hdr != null && !hdr.isEmpty()) {
                 int idx = hdr.indexOf(value);
@@ -775,21 +781,53 @@ final class CorrelationSupport {
     }
 
     /** Entry point from editable request body: navigates to VRT Response data tab, highlights value, and opens ExtractorDialog. */
-    static void findAndCreateCorrelation(JTextComponent origin, int s, int e, final String selText) {
+    static void findAndCreateCorrelation(final JTextComponent origin, final int s, final int e, final String selText) {
         if (selText == null || selText.isEmpty()) {
             Gui.info(origin, "Select a value in the request body first.");
             return;
         }
-        final ResponseHit hit = findFirstInLoadedResults(selText);
+        final List<ResultEntry> results = collectLoadedSampleResults();
+        long totalBytes = 0L;
+        for (ResultEntry re : results) {
+            byte[] rd = re.sampleResult.getResponseData();
+            if (rd != null) totalBytes += rd.length;
+        }
+        GuiPackage gp = GuiPackage.getInstance();
+        final JMeterTreeNode originNode = gp != null ? gp.getCurrentNode() : null;
+        if (originNode != null) {
+            try { gp.updateCurrentGui(); } catch (Exception ignore) { }
+        }
+
+        if (totalBytes < LargePayloadOptimizer.VRT_LARGE_RESPONSE_THRESHOLD) {
+            ResponseHit hit = findFirstInResults(selText, results, null);
+            openHitInExtractor(origin, originNode, s, e, selText, hit);
+            return;
+        }
+
+        AsyncWork.run(origin, "Searching responses for \"" + shorten(selText, 24) + "\"...",
+                new AsyncWork.BackgroundTask<ResponseHit>() {
+                    @Override public ResponseHit run(AsyncWork.CancelToken token) {
+                        return findFirstInResults(selText, results, token);
+                    }
+                },
+                new AsyncWork.Consumer<ResponseHit>() {
+                    @Override public void accept(ResponseHit hit) {
+                        openHitInExtractor(origin, originNode, s, e, selText, hit);
+                    }
+                },
+                new AsyncWork.Consumer<Exception>() {
+                    @Override public void accept(Exception ex) {
+                        Gui.error(origin, "Failed searching responses: " + ex.getMessage());
+                    }
+                });
+    }
+
+    private static void openHitInExtractor(JTextComponent origin, JMeterTreeNode originNode, int s, int e,
+            final String selText, ResponseHit hit) {
         if (hit == null) {
             Gui.info(origin, "Value \"" + shorten(selText, 50) + "\" was not found in any loaded View Results Tree response.\n"
                     + "Load a .jtl file or run the test in View Results Tree first.");
             return;
-        }
-        GuiPackage gp = GuiPackage.getInstance();
-        JMeterTreeNode originNode = gp != null ? gp.getCurrentNode() : null;
-        if (originNode != null) {
-            try { gp.updateCurrentGui(); } catch (Exception ignore) { }
         }
         // Navigate to View Results Tree, select the matched SampleResult, switch to Response data tab, and highlight the value
         if (hit.listenerNode != null) {
@@ -800,6 +838,7 @@ final class CorrelationSupport {
             hit.viewTree.setSelectionPath(tp);
             hit.viewTree.scrollPathToVisible(tp);
         }
+        GuiPackage gp = GuiPackage.getInstance();
         final Container listenerGui = (gp != null && hit.listenerNode != null && hit.listenerNode.getTestElement() != null)
                 ? (gp.getGui(hit.listenerNode.getTestElement()) instanceof Container
                         ? (Container) gp.getGui(hit.listenerNode.getTestElement()) : null)
