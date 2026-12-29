@@ -74,8 +74,16 @@ Manage distributed JMeter remote hosts with Master IP display and live status ch
 
 ![Remote System Manager](sample/sample_Image/f16.png)
 
-### 13. Compare JMX (`Ctrl+Alt+D`), Dark Liquid Glass & Tamil Language
-- **Compare JMX**: Transaction-aware `.jmx` diffing, auto-correlate merge, and CSV export.
+### 13. Compare JMX (`Ctrl+Alt+D`)
+- **Compare JMX**: Transaction-aware `.jmx` diffing, auto-correlate merge, and CSV export
+
+  ### 14. Custom Aggregate report
+
+
+### 15. Optimize the lrafe Payload load UI and progress bar
+
+
+  ### Other Additional Features
 - **Dark Liquid Glass** (`Options > Look and Feel`): Opt-in frosted dark theme with capsule inputs and semantic toolbar pills.
 - **Tamil Language** (`Options > Choose Language`): Tamil (`தமிழ்`) localization with Tamil-capable font fallback.
 
