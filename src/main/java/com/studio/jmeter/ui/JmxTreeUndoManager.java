@@ -11,13 +11,18 @@ import java.awt.event.ActionListener;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.Enumeration;
+import java.util.List;
 import javax.swing.JButton;
 import javax.swing.JToolBar;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import javax.swing.event.TreeModelEvent;
 import javax.swing.event.TreeModelListener;
+import javax.swing.tree.TreeNode;
+import javax.swing.tree.TreePath;
 import org.apache.jmeter.engine.TreeCloner;
 import org.apache.jmeter.gui.GuiPackage;
 import org.apache.jmeter.gui.JMeterGUIComponent;
@@ -479,6 +484,15 @@ public final class JmxTreeUndoManager {
         suppressing = true;
         try {
             String planFile = gp.getTestPlanFile();
+            JTree tree = gp.getMainFrame() != null ? gp.getMainFrame().getTree() : null;
+            List<List<NodeKey>> expandedBefore = captureExpandedPaths(tree);
+            List<NodeKey> selectedBefore = captureSelectedPath(tree);
+            boolean selectedWasEmpty = false;
+            if (tree != null && tree.getSelectionPath() != null
+                    && tree.getSelectionPath().getLastPathComponent() instanceof TreeNode) {
+                selectedWasEmpty = ((TreeNode) tree.getSelectionPath().getLastPathComponent()).getChildCount() == 0;
+            }
+
             HashTree copy = cloneTree(s.tree);
             JMeterTreeModel model = gp.getTreeModel();
             model.clearTestPlan();
@@ -486,7 +500,10 @@ public final class JmxTreeUndoManager {
             if (planFile != null) {
                 gp.setTestPlanFile(planFile);
             }
-            if (s.treeState != null && gp.getMainFrame() != null) {
+            if (tree != null) {
+                restoreExpandedAndSelection(tree, (JMeterTreeNode) model.getRoot(),
+                        expandedBefore, selectedBefore, selectedWasEmpty);
+            } else if (s.treeState != null && gp.getMainFrame() != null) {
                 s.treeState.restore(gp);
             }
             boolean dirty = cleanFingerprint != null ? !cleanFingerprint.equals(s.fingerprint) : s.dirty;
@@ -615,6 +632,129 @@ public final class JmxTreeUndoManager {
             }
         }
         return null;
+    }
+
+    private static final class NodeKey {
+        final int index;
+        final String className;
+        final String name;
+
+        NodeKey(int index, String className, String name) {
+            this.index = index;
+            this.className = className != null ? className : "";
+            this.name = name != null ? name : "";
+        }
+    }
+
+    private static List<List<NodeKey>> captureExpandedPaths(JTree tree) {
+        List<List<NodeKey>> result = new ArrayList<List<NodeKey>>();
+        if (tree == null || tree.getModel() == null) return result;
+        Object root = tree.getModel().getRoot();
+        if (!(root instanceof TreeNode)) return result;
+        Enumeration<TreePath> en = tree.getExpandedDescendants(new TreePath(root));
+        if (en == null) return result;
+        while (en.hasMoreElements()) {
+            TreePath tp = en.nextElement();
+            List<NodeKey> pathKeys = toNodeKeys(tp);
+            if (!pathKeys.isEmpty()) result.add(pathKeys);
+        }
+        return result;
+    }
+
+    private static List<NodeKey> captureSelectedPath(JTree tree) {
+        if (tree == null) return new ArrayList<NodeKey>();
+        TreePath sel = tree.getSelectionPath();
+        return sel != null ? toNodeKeys(sel) : new ArrayList<NodeKey>();
+    }
+
+    private static List<NodeKey> toNodeKeys(TreePath path) {
+        List<NodeKey> keys = new ArrayList<NodeKey>();
+        if (path == null) return keys;
+        Object[] objs = path.getPath();
+        for (int i = 1; i < objs.length; i++) {
+            if (!(objs[i] instanceof JMeterTreeNode) || !(objs[i - 1] instanceof TreeNode)) break;
+            JMeterTreeNode node = (JMeterTreeNode) objs[i];
+            TreeNode parent = (TreeNode) objs[i - 1];
+            int idx = parent.getIndex(node);
+            TestElement el = node.getTestElement();
+            String cls = el != null ? el.getClass().getName() : "";
+            String nm = node.getName();
+            keys.add(new NodeKey(idx, cls, nm));
+        }
+        return keys;
+    }
+
+    private static TreePath resolveNodeKeys(JMeterTreeNode root, List<NodeKey> keys, boolean allowPartial) {
+        if (root == null) return null;
+        List<Object> pathObjs = new ArrayList<Object>();
+        pathObjs.add(root);
+        JMeterTreeNode cur = root;
+        for (NodeKey k : keys) {
+            JMeterTreeNode match = findMatchingChild(cur, k);
+            if (match == null) {
+                if (allowPartial) break;
+                return null;
+            }
+            pathObjs.add(match);
+            cur = match;
+        }
+        return new TreePath(pathObjs.toArray());
+    }
+
+    private static JMeterTreeNode findMatchingChild(JMeterTreeNode parent, NodeKey key) {
+        if (parent == null || key == null) return null;
+        // 1. Exact index + class + name match
+        if (key.index >= 0 && key.index < parent.getChildCount()) {
+            JMeterTreeNode atIdx = (JMeterTreeNode) parent.getChildAt(key.index);
+            if (matches(atIdx, key.className, key.name)) return atIdx;
+        }
+        // 2. Fallback: same class + name anywhere under parent (handles sibling insert/remove)
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            JMeterTreeNode ch = (JMeterTreeNode) parent.getChildAt(i);
+            if (matches(ch, key.className, key.name)) return ch;
+        }
+        return null;
+    }
+
+    private static boolean matches(JMeterTreeNode node, String className, String name) {
+        if (node == null) return false;
+        TestElement el = node.getTestElement();
+        String cls = el != null ? el.getClass().getName() : "";
+        String nm = node.getName() != null ? node.getName() : "";
+        return cls.equals(className) && nm.equals(name);
+    }
+
+    private static void restoreExpandedAndSelection(
+            JTree tree,
+            JMeterTreeNode root,
+            List<List<NodeKey>> expandedBefore,
+            List<NodeKey> selectedBefore,
+            boolean selectedWasEmpty) {
+        if (tree == null || root == null) return;
+        tree.expandPath(new TreePath(root));
+        if (root.getChildCount() > 0) {
+            tree.expandPath(new TreePath(new Object[]{root, root.getChildAt(0)}));
+        }
+        for (List<NodeKey> pathKeys : expandedBefore) {
+            TreePath resolved = resolveNodeKeys(root, pathKeys, false);
+            if (resolved != null) {
+                tree.expandPath(resolved);
+            }
+        }
+        if (selectedBefore != null && !selectedBefore.isEmpty()) {
+            TreePath sel = resolveNodeKeys(root, selectedBefore, true);
+            if (sel != null) {
+                TreePath parent = sel.getParentPath();
+                if (parent != null) tree.expandPath(parent);
+                // If an emptied container regains children on Redo/Undo, expand it so restored children stay visible.
+                if (selectedWasEmpty
+                        && sel.getLastPathComponent() instanceof TreeNode
+                        && ((TreeNode) sel.getLastPathComponent()).getChildCount() > 0) {
+                    tree.expandPath(sel);
+                }
+                tree.setSelectionPath(sel);
+            }
+        }
     }
 
     /** Test helper: resets singleton state for isolated unit tests. */

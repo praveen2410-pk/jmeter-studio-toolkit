@@ -1,6 +1,6 @@
 # Studio JMeter Plugin
 
-[![Version](https://img.shields.io/badge/version-1.1.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.1.1-blue.svg)](CHANGELOG.md)
 [![JMeter](https://img.shields.io/badge/Apache%20JMeter-5.6.3-orange.svg)](https://jmeter.apache.org/)
 [![Java](https://img.shields.io/badge/Java-17%2B-red.svg)](https://adoptium.net/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](LICENSE)
@@ -62,7 +62,7 @@ Commit, push, pull, branch, and restore `.jmx` files (Bitbucket / GitHub / GitLa
 ![Git & JMX Backup](sample/sample_Image/f12.png)
 
 ### 10. Action-by-Action Undo & Redo (`Ctrl+Z` / `Ctrl+Y`)
-Automatically enables JMeter's native undo history (`undo.history.size=5` by default in `user.properties`, respecting any custom value you set) and adds global `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) shortcuts for both JMeter tree actions and Notepad-style text editing across unsaved and saved `.jmx` plans.
+Automatically enables JMeter's undo history in memory (`undo.history.size=5` by default when unset, without modifying `user.properties`; respects any custom value including `0` you set manually) and adds global `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) shortcuts for both JMeter tree actions and Notepad-style text editing across unsaved and saved `.jmx` plans.
 
 ### 11. Visual Mapper (`Ctrl+Alt+M`)
 Interactive **Test Plan Hierarchy** and **API Dependency Graph** views.
@@ -104,7 +104,7 @@ Prevents UI freezes when viewing large sampler payloads or JSON responses (teste
    ```bash
    mvn clean package -Pinstall -Djmeter.home=C:/apache-jmeter-5.6.3
    ```
-2. Copy `target/studio-jmeter-plugin-1.1.0.jar` to `<JMETER_HOME>/lib/ext/`.
+2. Copy `target/studio-jmeter-plugin-1.1.1.jar` to `<JMETER_HOME>/lib/ext/`.
 3. Restart Apache JMeter.
 
 ---

@@ -7,7 +7,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.prefs.Preferences;
 import javax.swing.JPasswordField;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
@@ -29,11 +28,12 @@ import static org.junit.jupiter.api.Assertions.*;
 class UndoRedoSupportTest {
 
     @Test
-    void bootstrapEnablesFiveStepsOnceAndRespectsManualUserConfig(@TempDir File binDir) throws Exception {
+    void bootstrapDefaultsToFiveInMemoryWithoutTouchingUserProperties(@TempDir File binDir) throws Exception {
         File userProps = new File(binDir, "user.properties");
-        Files.write(userProps.toPath(), "# existing comment\nmy.prop=abc\n".getBytes(StandardCharsets.UTF_8));
+        // Write invalid UTF-8 bytes to verify bootstrap never reads or rewrites user.properties
+        byte[] rawBytes = new byte[]{(byte) 0xFF, (byte) 0xFE, 'a', '=', '1', '\n'};
+        Files.write(userProps.toPath(), rawBytes);
 
-        Preferences prefs = Preferences.userRoot().node("com/studio/jmeter/ui/undo-test/" + System.nanoTime());
         final Map<String, String> applied = new HashMap<String, String>();
         StudioUndoBootstrapCommand.PropertyApplier applier = new StudioUndoBootstrapCommand.PropertyApplier() {
             @Override public void apply(String key, String value) {
@@ -41,34 +41,25 @@ class UndoRedoSupportTest {
             }
         };
 
-        try {
-            // 1. First launch with unset/0 -> sets 5 in memory and writes to user.properties
-            int size = StudioUndoBootstrapCommand.bootstrap("0", userProps, prefs, applier);
-            assertEquals(5, size);
-            assertEquals("5", applied.get(StudioUndoBootstrapCommand.PROP_UNDO_SIZE));
-            String content = new String(Files.readAllBytes(userProps.toPath()), StandardCharsets.UTF_8);
-            assertTrue(content.contains("my.prop=abc"));
-            assertTrue(content.contains("undo.history.size=5"));
+        // 1. Unset / blank -> sets 5 in memory only
+        assertEquals(5, StudioUndoBootstrapCommand.bootstrap(null, applier));
+        assertEquals("5", applied.get(StudioUndoBootstrapCommand.PROP_UNDO_SIZE));
+        assertArrayEquals(rawBytes, Files.readAllBytes(userProps.toPath()));
 
-            // 2. Subsequent launch where user configured 20 -> preserved untouched
-            applied.clear();
-            assertEquals(20, StudioUndoBootstrapCommand.bootstrap("20", userProps, prefs, applier));
-            assertTrue(applied.isEmpty());
+        applied.clear();
+        assertEquals(5, StudioUndoBootstrapCommand.bootstrap("   ", applier));
+        assertEquals("5", applied.get(StudioUndoBootstrapCommand.PROP_UNDO_SIZE));
 
-            // 3. Subsequent launch where user manually set 0 in user.properties -> respected
-            Files.write(userProps.toPath(), "undo.history.size=0\n".getBytes(StandardCharsets.UTF_8));
-            assertEquals(0, StudioUndoBootstrapCommand.bootstrap("0", userProps, prefs, applier));
-            assertTrue(applied.isEmpty());
-            assertTrue(new String(Files.readAllBytes(userProps.toPath()), StandardCharsets.UTF_8)
-                    .contains("undo.history.size=0"));
+        // 2. User explicitly set 20 -> preserved untouched
+        applied.clear();
+        assertEquals(20, StudioUndoBootstrapCommand.bootstrap("20", applier));
+        assertTrue(applied.isEmpty());
 
-            // 4. Subsequent launch in same bin dir where user deleted line -> respected
-            Files.write(userProps.toPath(), "# removed\n".getBytes(StandardCharsets.UTF_8));
-            assertEquals(0, StudioUndoBootstrapCommand.bootstrap(null, userProps, prefs, applier));
-            assertTrue(applied.isEmpty());
-        } finally {
-            prefs.removeNode();
-        }
+        // 3. User explicitly set 0 -> disabled, respected untouched
+        applied.clear();
+        assertEquals(0, StudioUndoBootstrapCommand.bootstrap("0", applier));
+        assertTrue(applied.isEmpty());
+        assertArrayEquals(rawBytes, Files.readAllBytes(userProps.toPath()));
     }
 
     @Test
@@ -226,6 +217,7 @@ class UndoRedoSupportTest {
         // must NOT create a bogus undo entry that blocks removing Controller2!
         SwingUtilities.invokeAndWait(new Runnable() {
             @Override public void run() {
+                gp.getMainFrame().getTree().expandPath(new javax.swing.tree.TreePath(tgNode.getPath()));
                 gp.getMainFrame().getTree().setSelectionPath(new javax.swing.tree.TreePath(tgNode.getPath()));
                 gp.updateCurrentGui();
                 gp.updateCurrentNode();
@@ -242,6 +234,8 @@ class UndoRedoSupportTest {
         JMeterTreeNode tp1 = (JMeterTreeNode) ((JMeterTreeNode) model.getRoot()).getChildAt(0);
         JMeterTreeNode tg1 = (JMeterTreeNode) tp1.getChildAt(0);
         assertEquals(1, tg1.getChildCount());
+        assertTrue(gp.getMainFrame().getTree().isExpanded(new javax.swing.tree.TreePath(tg1.getPath())),
+                "Expanded Thread Group must remain expanded after Undo");
         assertTrue(mgr.canRedo());
 
         // 2nd Ctrl+Z removes Controller1
@@ -267,6 +261,8 @@ class UndoRedoSupportTest {
         JMeterTreeNode tp2 = (JMeterTreeNode) ((JMeterTreeNode) model.getRoot()).getChildAt(0);
         final JMeterTreeNode tg2 = (JMeterTreeNode) tp2.getChildAt(0);
         assertEquals(2, tg2.getChildCount());
+        assertTrue(gp.getMainFrame().getTree().isExpanded(new javax.swing.tree.TreePath(tg2.getPath())),
+                "Expanded Thread Group must remain expanded after Redo");
         assertFalse(mgr.canRedo());
 
         // Real user edit on ThreadGroup name IS recorded when userTouchedEditor=true

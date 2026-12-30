@@ -1,8 +1,12 @@
-# Studio JMeter Plugin — v1.1.0 Release Notes
+# Studio JMeter Plugin — v1.1.1 Release Notes
 
-**Release Tag:** `v1.1.0` | **JMeter:** 5.6.3 | **Java:** 8+
+**Release Tag:** `v1.1.1` | **JMeter:** 5.6.3 | **Java:** 8+
 
 ---
+
+## What's New in v1.1.1
+
+- **Respects `bin/user.properties`**: Removed automatic writes to `bin/user.properties` from `StudioUndoBootstrapCommand`. Undo history defaults to `5` **in memory only** when `undo.history.size` is unset, while respecting any explicit value (including `0`) configured by the user.
 
 ## What's New in v1.1.0
 
