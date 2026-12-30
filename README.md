@@ -25,7 +25,7 @@ Create JSONPath, Regex, XPath, or Boundary Extractors directly from **View Resul
 ![Create Extractor with Live Validation](sample/sample_Image/f2_1.png)
 
 ### 3. Variable Selector, Parameterization & Inspector (`Ctrl+Alt+I`)
-Right-click variable replacement/insertion (including **Function Variables**), `${` / `Ctrl+Space` auto-complete, parameterization into UDV / CSV / `user.properties`, and a 7-tab **Variable Inspector** with two-way refactoring.
+Right-click variable replacement/insertion (including **Function Variables**), parameterization into UDV / CSV / `user.properties`, and a 7-tab **Variable Inspector** with two-way refactoring.
 
 ![Variable Selector & Function Variables](sample/sample_Image/f3.png)
 
@@ -104,7 +104,7 @@ Prevents UI freezes when viewing large sampler payloads or JSON responses (teste
    ```bash
    mvn clean package -Pinstall -Djmeter.home=C:/apache-jmeter-5.6.3
    ```
-2. Copy `target/studio-jmeter-plugin-1.0.0.jar` to `<JMETER_HOME>/lib/ext/`.
+2. Copy `target/studio-jmeter-plugin-1.1.0.jar` to `<JMETER_HOME>/lib/ext/`.
 3. Restart Apache JMeter.
 
 ---

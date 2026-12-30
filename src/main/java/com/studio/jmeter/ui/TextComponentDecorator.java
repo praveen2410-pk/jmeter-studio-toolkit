@@ -41,7 +41,7 @@ import org.apache.jmeter.gui.GuiPackage;
 
 /**
  * Adds the "Studio" submenu to the right-click menu of every JMeter text editor and hooks keyboard shortcuts
- * (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z for Notepad-style text and JMX tree undo/redo, ${ auto-complete).
+ * (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z for Notepad-style text and JMX tree undo/redo).
  *
  * The selection is captured when the mouse is pressed - before the editor can move the caret - so "insert variable"
  * and "parameterize" always act on exactly the text the user selected.
@@ -65,7 +65,7 @@ public final class TextComponentDecorator implements AWTEventListener {
         installed = true;
         TextUndoSupport.installJMeterLifecycleHooks();
         Toolkit.getDefaultToolkit().addAWTEventListener(new TextComponentDecorator(),
-                AWTEvent.MOUSE_EVENT_MASK | AWTEvent.KEY_EVENT_MASK | AWTEvent.FOCUS_EVENT_MASK);
+                AWTEvent.MOUSE_EVENT_MASK | AWTEvent.FOCUS_EVENT_MASK);
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(UNDO_DISPATCHER);
     }
 
@@ -87,28 +87,9 @@ public final class TextComponentDecorator implements AWTEventListener {
                 if (fe.getID() == FocusEvent.FOCUS_GAINED && fe.getSource() instanceof JTextComponent) {
                     decorate((JTextComponent) fe.getSource());
                 }
-            } else if (e instanceof KeyEvent) {
-                handleKey((KeyEvent) e);
             }
         } catch (RuntimeException ex) {
             // never break JMeter's UI because of a plugin problem
-        }
-    }
-
-    // ------------------------------------------------------------------ keys
-    private void handleKey(final KeyEvent e) {
-        if (!(e.getSource() instanceof JTextComponent)) return;
-        final JTextComponent c = (JTextComponent) e.getSource();
-        decorate(c);
-        if (AutoComplete.handleKey(e)) return;
-        if (!c.isEditable() || !c.isShowing() || c instanceof JPasswordField) return;
-        if (e.getID() == KeyEvent.KEY_TYPED && (e.getKeyChar() == '$' || e.getKeyChar() == '{')) {
-            SwingUtilities.invokeLater(new Runnable() { @Override public void run() { AutoComplete.showIfAfterDollar(c); } });
-        } else if (e.getID() == KeyEvent.KEY_PRESSED) {
-            if (e.getKeyCode() == KeyEvent.VK_SPACE && e.isControlDown()) {
-                e.consume();
-                SwingUtilities.invokeLater(new Runnable() { @Override public void run() { AutoComplete.showAtCaret(c); } });
-            }
         }
     }
 

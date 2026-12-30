@@ -164,7 +164,6 @@ public final class TextUndoSupport {
     /** Handles global Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z key events. Returns true if consumed. */
     public static boolean handleGlobalKeyEvent(KeyEvent e) {
         if (e == null || e.getID() != KeyEvent.KEY_PRESSED) return false;
-        if (AutoComplete.isActive()) return false;
 
         boolean primaryMod = (e.getModifiersEx() & (InputEvent.CTRL_DOWN_MASK | InputEvent.META_DOWN_MASK)) != 0;
         boolean alt = (e.getModifiersEx() & (InputEvent.ALT_DOWN_MASK | InputEvent.ALT_GRAPH_DOWN_MASK)) != 0;
