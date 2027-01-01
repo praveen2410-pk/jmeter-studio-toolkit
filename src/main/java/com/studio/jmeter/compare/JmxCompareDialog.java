@@ -83,11 +83,11 @@ public final class JmxCompareDialog extends JFrame {
     private static String lastComparePath = "";
 
     // Top aligned script inputs
-    private final JTextField basePathField = new JTextField(28);
+    private final JTextField basePathField = new JTextField(20);
     private final JButton baseBrowseBtn = StudioUi.secondaryButton("Browse...");
     private final JCheckBox useLoadedPlanChk = new JCheckBox("Use Loaded Plan", true);
 
-    private final JTextField comparePathField = new JTextField(28);
+    private final JTextField comparePathField = new JTextField(20);
     private final JButton compareBrowseBtn = StudioUi.secondaryButton("Browse...");
 
     // Summary & toolbar bar (Compare placed right before Refresh; no Prev/Next Diff)
@@ -129,6 +129,11 @@ public final class JmxCompareDialog extends JFrame {
     private File lastBaseFile;
     private boolean baseFromOpenPlan;
     private boolean syncingUi;
+    private boolean baseLoading;
+    private boolean compareLoading;
+    private int baseLoadToken;
+    private int compareLoadToken;
+    private int compareTaskToken;
 
     private final Map<SamplerDef, SamplerDiff> diffByBase = new IdentityHashMap<SamplerDef, SamplerDiff>();
     private final Map<SamplerDef, SamplerDiff> diffByCompare = new IdentityHashMap<SamplerDef, SamplerDiff>();
@@ -152,8 +157,11 @@ public final class JmxCompareDialog extends JFrame {
         if (owner != null && !owner.getIconImages().isEmpty()) {
             setIconImages(owner.getIconImages());
         }
-        setSize(1280, 840);
-        setMinimumSize(new Dimension(960, 620));
+        java.awt.Rectangle usable = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        int initW = Math.min(1280, Math.max(820, (int) (usable.width * 0.94)));
+        int initH = Math.min(800, Math.max(520, (int) (usable.height * 0.92)));
+        setSize(initW, initH);
+        setMinimumSize(new Dimension(Math.min(820, initW), Math.min(520, initH)));
         setLocationRelativeTo(owner);
 
         useLoadedPlanChk.setOpaque(false);
@@ -162,15 +170,24 @@ public final class JmxCompareDialog extends JFrame {
         if (!lastBasePath.isEmpty()) basePathField.setText(lastBasePath);
         if (!lastComparePath.isEmpty()) comparePathField.setText(lastComparePath);
 
-        Dimension browseSize = new Dimension(104, 26);
+        Dimension browseSize = new Dimension(96, 26);
         baseBrowseBtn.setPreferredSize(browseSize);
         compareBrowseBtn.setPreferredSize(browseSize);
 
         useLoadedPlanChk.addActionListener(new ActionListener() {
             @Override public void actionPerformed(ActionEvent e) {
                 updateBaseInputMode(false);
-                if (useLoadedPlanChk.isSelected() && !comparePathField.getText().trim().isEmpty()) {
-                    runCompare(false);
+                if (useLoadedPlanChk.isSelected() && useLoadedPlanChk.isEnabled()) {
+                    applyLoadedSide(true, fullBaseScript, null, true);
+                    tryCompareLoadedScriptsAsync();
+                } else {
+                    String p1 = basePathField.getText().trim();
+                    if (!p1.isEmpty() && !p1.startsWith("[Loaded in JMeter]")) {
+                        File bf = new File(p1);
+                        if (bf.isFile()) {
+                            loadSideAsync(true, bf, true);
+                        }
+                    }
                 }
             }
         });
@@ -180,9 +197,7 @@ public final class JmxCompareDialog extends JFrame {
                 if (chooseJmx(basePathField, true)) {
                     useLoadedPlanChk.setSelected(false);
                     updateBaseInputMode(false);
-                    if (!comparePathField.getText().trim().isEmpty()) {
-                        runCompare(false);
-                    }
+                    loadSideAsync(true, new File(basePathField.getText().trim()), true);
                 }
             }
         });
@@ -190,7 +205,7 @@ public final class JmxCompareDialog extends JFrame {
         compareBrowseBtn.addActionListener(new ActionListener() {
             @Override public void actionPerformed(ActionEvent e) {
                 if (chooseJmx(comparePathField, false)) {
-                    runCompare(false);
+                    loadSideAsync(false, new File(comparePathField.getText().trim()), true);
                 }
             }
         });
@@ -217,12 +232,13 @@ public final class JmxCompareDialog extends JFrame {
         // Top aligned script picker card
         JPanel topCard = StudioUi.cardPanel(new GridBagLayout());
         GridBagConstraints g = new GridBagConstraints();
-        g.insets = new Insets(4, 6, 4, 6);
+        g.insets = new Insets(3, 6, 3, 6);
         g.anchor = GridBagConstraints.WEST;
 
         g.gridx = 0; g.gridy = 0; g.weightx = 0; g.fill = GridBagConstraints.NONE;
         topCard.add(boldLabel("Base Script:"), g);
         g.gridx = 1; g.weightx = 1; g.fill = GridBagConstraints.HORIZONTAL;
+        basePathField.setMinimumSize(new Dimension(120, 26));
         topCard.add(basePathField, g);
         g.gridx = 2; g.weightx = 0; g.fill = GridBagConstraints.NONE;
         topCard.add(baseBrowseBtn, g);
@@ -232,6 +248,7 @@ public final class JmxCompareDialog extends JFrame {
         g.gridx = 0; g.gridy = 1; g.weightx = 0; g.fill = GridBagConstraints.NONE;
         topCard.add(boldLabel("Compare Script:"), g);
         g.gridx = 1; g.weightx = 1; g.fill = GridBagConstraints.HORIZONTAL;
+        comparePathField.setMinimumSize(new Dimension(120, 26));
         topCard.add(comparePathField, g);
         g.gridx = 2; g.weightx = 0; g.fill = GridBagConstraints.NONE;
         topCard.add(compareBrowseBtn, g);
@@ -241,9 +258,10 @@ public final class JmxCompareDialog extends JFrame {
         alignSpacer.setPreferredSize(useLoadedPlanChk.getPreferredSize());
         topCard.add(alignSpacer, g);
 
-        // Summary & toolbar bar (Compare before Refresh; no Prev/Next Diff)
-        JPanel summaryBar = new JPanel(new BorderLayout(8, 0));
-        summaryBar.setOpaque(false);
+        // Summary & toolbar bar: keep toolbar controls pinned right and status banner on its own row
+        // so buttons are never clipped or pushed off-screen on laptop displays.
+        JPanel toolbarRow = new JPanel(new BorderLayout(8, 0));
+        toolbarRow.setOpaque(false);
 
         JPanel dotsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 2));
         dotsPanel.setOpaque(false);
@@ -251,13 +269,10 @@ public final class JmxCompareDialog extends JFrame {
         setupDot(countChanged, StudioUi.warnDotColor());
         setupDot(countRemoved, StudioUi.errorDotColor());
         setupDot(countSame, StudioUi.mutedForeground());
-        diffSummaryBanner.setForeground(StudioUi.mutedForeground());
         dotsPanel.add(countNew);
         dotsPanel.add(countChanged);
         dotsPanel.add(countRemoved);
         dotsPanel.add(countSame);
-        dotsPanel.add(new JLabel("  •  "));
-        dotsPanel.add(diffSummaryBanner);
 
         JPanel navPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 2));
         navPanel.setOpaque(false);
@@ -265,10 +280,19 @@ public final class JmxCompareDialog extends JFrame {
         navPanel.add(compareBtn);
         navPanel.add(refreshBtn);
 
-        summaryBar.add(dotsPanel, BorderLayout.WEST);
-        summaryBar.add(navPanel, BorderLayout.EAST);
+        toolbarRow.add(dotsPanel, BorderLayout.WEST);
+        toolbarRow.add(navPanel, BorderLayout.EAST);
 
-        JPanel northPanel = new JPanel(new BorderLayout(0, 6));
+        diffSummaryBanner.setForeground(StudioUi.mutedForeground());
+        diffSummaryBanner.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 6));
+        diffSummaryBanner.setMinimumSize(new Dimension(0, 18));
+
+        JPanel summaryBar = new JPanel(new BorderLayout(0, 2));
+        summaryBar.setOpaque(false);
+        summaryBar.add(toolbarRow, BorderLayout.NORTH);
+        summaryBar.add(diffSummaryBanner, BorderLayout.SOUTH);
+
+        JPanel northPanel = new JPanel(new BorderLayout(0, 4));
         northPanel.setOpaque(false);
         northPanel.add(topCard, BorderLayout.CENTER);
         northPanel.add(summaryBar, BorderLayout.SOUTH);
@@ -342,7 +366,8 @@ public final class JmxCompareDialog extends JFrame {
         bottomBar.setOpaque(false);
         bottomBar.setBorder(BorderFactory.createEmptyBorder(4, 2, 0, 2));
         mergeScopeLabel.setForeground(StudioUi.mutedForeground());
-        bottomBar.add(mergeScopeLabel, BorderLayout.WEST);
+        mergeScopeLabel.setMinimumSize(new Dimension(0, 18));
+        bottomBar.add(mergeScopeLabel, BorderLayout.CENTER);
 
         JPanel actionBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 2));
         actionBtns.setOpaque(false);
@@ -387,13 +412,13 @@ public final class JmxCompareDialog extends JFrame {
 
         JScrollPane treeScroll = StudioUi.smoothScroll(tree);
         treeScroll.setBorder(BorderFactory.createTitledBorder(title + " Structure (Thread Group / Transaction / Samplers)"));
-        treeScroll.setPreferredSize(new Dimension(220, 210));
-        treeScroll.setMinimumSize(new Dimension(180, 120));
+        treeScroll.setPreferredSize(new Dimension(220, 180));
+        treeScroll.setMinimumSize(new Dimension(160, 100));
 
         diffScroll.setBorder(BorderFactory.createTitledBorder(title + " Details (Selected Sampler Diff)"));
 
         JSplitPane vSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, treeScroll, diffScroll);
-        vSplit.setDividerLocation(215);
+        vSplit.setDividerLocation(185);
         vSplit.setResizeWeight(0.35);
         vSplit.setBorder(null);
         vSplit.setContinuousLayout(true);
@@ -415,25 +440,42 @@ public final class JmxCompareDialog extends JFrame {
 
     private void refreshOnOpen() {
         refreshOpenPlanAvailability(true);
-        boolean baseReady = (useLoadedPlanChk.isSelected() && fullBaseScript != null && !fullBaseScript.samplers.isEmpty())
-                || (!useLoadedPlanChk.isSelected() && new File(basePathField.getText().trim()).isFile());
-        boolean compReady = new File(comparePathField.getText().trim()).isFile();
-        if (baseReady && compReady) {
-            runCompare(false);
+        boolean openMode = useLoadedPlanChk.isSelected() && useLoadedPlanChk.isEnabled();
+        boolean baseFileReady = !openMode && new File(basePathField.getText().trim()).isFile();
+        boolean compFileReady = new File(comparePathField.getText().trim()).isFile();
+
+        if (openMode && fullBaseScript != null) {
+            applyLoadedSide(true, fullBaseScript, null, true);
+        } else if (baseFileReady) {
+            loadSideAsync(true, new File(basePathField.getText().trim()), false);
         } else {
+            fullBaseScript = null;
+            baseFromOpenPlan = false;
+            lastBaseFile = null;
+            baseRoot.removeAllChildren();
+            baseTreeModel.reload();
+        }
+
+        if (compFileReady) {
+            loadSideAsync(false, new File(comparePathField.getText().trim()), false);
+        } else {
+            fullCompareScript = null;
+            compareRoot.removeAllChildren();
+            compareTreeModel.reload();
+        }
+
+        if ((!openMode && !baseFileReady) || !compFileReady) {
             fullResult = null;
             activeResult = null;
             diffByBase.clear();
             diffByCompare.clear();
-            baseRoot.removeAllChildren();
-            compareRoot.removeAllChildren();
-            baseTreeModel.reload();
-            compareTreeModel.reload();
             clearDiffView();
             updateCounts(0, 0, 0, 0);
-            diffSummaryBanner.setText(baseReady
-                    ? "Base Script loaded. Choose Compare Script and click Compare."
-                    : "Choose Base Script (or load one in JMeter) and Compare Script.");
+            diffSummaryBanner.setText(openMode || baseFileReady
+                    ? "Base Script loaded. Choose Compare Script to load and compare."
+                    : (compFileReady
+                        ? "Compare Script loaded. Choose Base Script to load and compare."
+                        : "Choose Base Script (or load one in JMeter) and Compare Script."));
         }
     }
 
@@ -468,6 +510,8 @@ public final class JmxCompareDialog extends JFrame {
         if (loadedMode) {
             basePathField.setText("[Loaded in JMeter] " + loadedName + " (" + open.samplers.size() + " samplers)");
             fullBaseScript = open;
+            baseFromOpenPlan = true;
+            lastBaseFile = null;
         } else if (basePathField.getText().startsWith("[Loaded in JMeter]")) {
             basePathField.setText(lastBasePath);
         }
@@ -495,19 +539,123 @@ public final class JmxCompareDialog extends JFrame {
         return new File(System.getProperty("user.home"));
     }
 
+    private void loadSideAsync(final boolean isBase, final File file, final boolean triggerCompareWhenReady) {
+        if (file == null || !file.isFile()) return;
+        final int token = isBase ? ++baseLoadToken : ++compareLoadToken;
+        if (isBase) {
+            baseLoading = true;
+            lastBasePath = file.getAbsolutePath();
+        } else {
+            compareLoading = true;
+            lastComparePath = file.getAbsolutePath();
+        }
+        // Invalidate stale comparison while reloading one side
+        compareTaskToken++;
+        fullResult = null;
+        activeResult = null;
+        diffByBase.clear();
+        diffByCompare.clear();
+        updateCounts(0, 0, 0, 0);
+        updateLoadingStatus();
+
+        SwingWorker<JmxScript, Void> worker = new SwingWorker<JmxScript, Void>() {
+            @Override protected JmxScript doInBackground() throws Exception {
+                return JmxScript.fromFile(file);
+            }
+
+            @Override protected void done() {
+                if ((isBase && token != baseLoadToken) || (!isBase && token != compareLoadToken)) {
+                    return; // superseded by a newer load
+                }
+                if (isBase) baseLoading = false;
+                else compareLoading = false;
+
+                try {
+                    JmxScript loaded = get();
+                    applyLoadedSide(isBase, loaded, file, false);
+                    if (triggerCompareWhenReady || (fullBaseScript != null && fullCompareScript != null)) {
+                        tryCompareLoadedScriptsAsync();
+                    } else {
+                        updateLoadingStatus();
+                    }
+                } catch (Exception ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String label = isBase ? "Base Script" : "Compare Script";
+                    diffSummaryBanner.setText("Failed to load " + label + ".");
+                    updateLoadingCursor();
+                    Gui.error(JmxCompareDialog.this, "Failed to load " + label + ":\n" + cause.getMessage());
+                }
+            }
+        };
+        worker.execute();
+    }
+
+    private void applyLoadedSide(boolean isBase, JmxScript script, File sourceFile, boolean fromOpenPlan) {
+        if (isBase) {
+            fullBaseScript = script;
+            lastBaseFile = sourceFile;
+            baseFromOpenPlan = fromOpenPlan;
+        } else {
+            fullCompareScript = script;
+        }
+
+        syncingUi = true;
+        try {
+            if (isBase) {
+                String prevTg = selectedCombo(baseTgCombo, ALL_GROUPS);
+                String prevTx = selectedCombo(baseTxCombo, ALL_TX);
+                populateTgCombo(baseTgCombo, fullBaseScript, prevTg);
+                populateTxCombo(baseTxCombo, fullBaseScript, selectedCombo(baseTgCombo, ALL_GROUPS), prevTx);
+                buildFilteredTree(baseRoot, baseTreeModel, baseTree,
+                        fullBaseScript != null ? fullBaseScript.subset(selectedCombo(baseTgCombo, ALL_GROUPS), selectedCombo(baseTxCombo, ALL_TX)) : null,
+                        true);
+            } else {
+                String prevTg = selectedCombo(compareTgCombo, ALL_GROUPS);
+                String prevTx = selectedCombo(compareTxCombo, ALL_TX);
+                populateTgCombo(compareTgCombo, fullCompareScript, prevTg);
+                populateTxCombo(compareTxCombo, fullCompareScript, selectedCombo(compareTgCombo, ALL_GROUPS), prevTx);
+                buildFilteredTree(compareRoot, compareTreeModel, compareTree,
+                        fullCompareScript != null ? fullCompareScript.subset(selectedCombo(compareTgCombo, ALL_GROUPS), selectedCombo(compareTxCombo, ALL_TX)) : null,
+                        false);
+            }
+        } finally {
+            syncingUi = false;
+        }
+        updateLoadingStatus();
+    }
+
+    private void updateLoadingStatus() {
+        updateLoadingCursor();
+        if (baseLoading && compareLoading) {
+            diffSummaryBanner.setText("Loading Base Script and Compare Script in parallel...");
+        } else if (baseLoading) {
+            diffSummaryBanner.setText("Loading Base Script...");
+        } else if (compareLoading) {
+            diffSummaryBanner.setText("Loading Compare Script...");
+        } else if (fullBaseScript != null && fullCompareScript == null) {
+            diffSummaryBanner.setText("Base Script loaded (" + fullBaseScript.samplers.size() + " samplers). Choose Compare Script to compare.");
+        } else if (fullBaseScript == null && fullCompareScript != null) {
+            diffSummaryBanner.setText("Compare Script loaded (" + fullCompareScript.samplers.size() + " samplers). Choose Base Script to compare.");
+        }
+    }
+
+    private void updateLoadingCursor() {
+        boolean busy = baseLoading || compareLoading;
+        compareBtn.setEnabled(!busy);
+        setCursor(busy ? Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR) : Cursor.getDefaultCursor());
+    }
+
     private void runCompare(boolean interactivePrompt) {
         final boolean openMode = useLoadedPlanChk.isSelected() && useLoadedPlanChk.isEnabled();
-        final JmxScript openSnapshot;
-        final File baseFile;
+        File baseFile = null;
         if (openMode) {
-            openSnapshot = JmxScript.fromOpenPlan();
-            baseFile = null;
+            JmxScript openSnapshot = JmxScript.fromOpenPlan();
             if (openSnapshot.samplers.isEmpty()) {
                 if (interactivePrompt) Gui.info(this, "No HTTP samplers in Loaded Plan. Browse a Base Script .jmx file.");
                 return;
             }
+            applyLoadedSide(true, openSnapshot, null, true);
         } else {
-            openSnapshot = null;
             String p1 = basePathField.getText().trim();
             if (p1.isEmpty() || p1.startsWith("[Loaded in JMeter]")) {
                 if (interactivePrompt) Gui.info(this, "Please select a Base Script (.jmx) using Browse...");
@@ -518,45 +666,57 @@ public final class JmxCompareDialog extends JFrame {
                 if (interactivePrompt) Gui.error(this, "Base Script not found:\n" + p1);
                 return;
             }
-            lastBasePath = p1;
         }
 
         String p2 = comparePathField.getText().trim();
-        if (p2.isEmpty()) {
-            if (interactivePrompt) Gui.info(this, "Please select a Compare Script (.jmx) using Browse...");
+        File compareFile = null;
+        if (!p2.isEmpty()) {
+            compareFile = new File(p2);
+            if (!compareFile.isFile()) {
+                if (interactivePrompt) Gui.error(this, "Compare Script not found:\n" + p2);
+                compareFile = null;
+            }
+        }
+
+        // Launch both file loads concurrently in parallel; each tree populates as soon as its side finishes.
+        if (baseFile != null) {
+            loadSideAsync(true, baseFile, true);
+        }
+        if (compareFile != null) {
+            loadSideAsync(false, compareFile, true);
+        } else if (interactivePrompt) {
+            Gui.info(this, "Please select a Compare Script (.jmx) using Browse...");
+        }
+
+        if (openMode && compareFile == null && fullCompareScript != null) {
+            tryCompareLoadedScriptsAsync();
+        }
+    }
+
+    private void tryCompareLoadedScriptsAsync() {
+        if (baseLoading || compareLoading || fullBaseScript == null || fullCompareScript == null) {
+            updateLoadingStatus();
             return;
         }
-        final File compareFile = new File(p2);
-        if (!compareFile.isFile()) {
-            if (interactivePrompt) Gui.error(this, "Compare Script not found:\n" + p2);
-            return;
-        }
-        lastComparePath = p2;
+        final JmxScript baseSnap = fullBaseScript;
+        final JmxScript cmpSnap = fullCompareScript;
+        final int token = ++compareTaskToken;
 
         compareBtn.setEnabled(false);
         setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
         diffSummaryBanner.setText("Comparing scripts...");
 
         SwingWorker<CompareResult, Void> worker = new SwingWorker<CompareResult, Void>() {
-            private JmxScript loadedBase;
-            private JmxScript loadedCompare;
-
-            @Override protected CompareResult doInBackground() throws Exception {
-                loadedBase = openMode ? openSnapshot : JmxScript.fromFile(baseFile);
-                loadedCompare = JmxScript.fromFile(compareFile);
-                return JmxCompare.compare(loadedBase, loadedCompare, compareOptions(false));
+            @Override protected CompareResult doInBackground() {
+                return JmxCompare.compare(baseSnap, cmpSnap, compareOptions(false));
             }
 
             @Override protected void done() {
+                if (token != compareTaskToken) return;
                 compareBtn.setEnabled(true);
                 setCursor(Cursor.getDefaultCursor());
                 try {
                     fullResult = get();
-                    fullBaseScript = loadedBase;
-                    fullCompareScript = loadedCompare;
-                    lastBaseFile = baseFile;
-                    baseFromOpenPlan = openMode;
-
                     String prevBaseTg = selectedCombo(baseTgCombo, ALL_GROUPS);
                     String prevBaseTx = selectedCombo(baseTxCombo, ALL_TX);
 

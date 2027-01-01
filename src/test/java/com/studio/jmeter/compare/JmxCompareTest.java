@@ -765,4 +765,110 @@ class JmxCompareTest {
         assertNotNull(gqlDiff);
         assertEquals(Status.MATCHED, gqlDiff.status);
     }
+
+    @Test
+    void loadsJmxContainingInvalidXmlCharacterReferences(@TempDir File tmp) throws Exception {
+        String dirtyXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<jmeterTestPlan version=\"1.2\" properties=\"5.0\" jmeter=\"5.6.3\"><hashTree>\n"
+                + "<TestPlan testname=\"Dirty\" enabled=\"true\"/><hashTree>\n"
+                + "<ThreadGroup testname=\"TG\" enabled=\"true\"/><hashTree>\n"
+                + "  <HTTPSamplerProxy testname=\"BadRef&#x0;Sampler\" enabled=\"true\">\n"
+                + "    <stringProp name=\"HTTPSampler.path\">/api/v1/test</stringProp>\n"
+                + "    <stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "    <boolProp name=\"HTTPSampler.postBodyRaw\">true</boolProp>\n"
+                + "    <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\"><collectionProp name=\"Arguments.arguments\">\n"
+                + "      <elementProp name=\"\" elementType=\"HTTPArgument\"><stringProp name=\"Argument.value\">a&#x0;b&#0;c&#x1F;d\u0001e</stringProp></elementProp>\n"
+                + "    </collectionProp></elementProp>\n"
+                + "  </HTTPSamplerProxy><hashTree/>\n"
+                + "</hashTree></hashTree></hashTree></jmeterTestPlan>";
+
+        File f = new File(tmp, "invalid-xml-chars.jmx");
+        Files.write(f.toPath(), dirtyXml.getBytes(StandardCharsets.UTF_8));
+
+        JmxScript script = JmxScript.fromFile(f);
+        assertEquals(1, script.samplers.size());
+        assertEquals("BadRefSampler", script.samplers.get(0).name);
+        assertEquals("abcde", script.samplers.get(0).bodyRaw);
+    }
+
+    @Test
+    void matchesDynamicPlaceholdersAndFlagsMissingAsRemovedAndMethodDiffAsChanged(@TempDir File tmp) throws Exception {
+        String baseXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<jmeterTestPlan version=\"1.2\" properties=\"5.0\" jmeter=\"5.6.3\"><hashTree>\n"
+                + "<TestPlan testname=\"Base\" enabled=\"true\"/><hashTree>\n"
+                + "<ThreadGroup testname=\"TG\" enabled=\"true\"/><hashTree>\n"
+                + "  <TransactionController testname=\"TX\" enabled=\"true\"/><hashTree>\n"
+                + "    <HTTPSamplerProxy testname=\"Traffic Literal\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/traffic/test/v1/${number}</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"Traffic Var\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/traffic/info/v1/${number}</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"Method Changed\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/orders</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"Removed Profile\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/users/profile?id=1</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "  </hashTree>\n"
+                + "</hashTree></hashTree></hashTree></jmeterTestPlan>";
+
+        String cmpXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<jmeterTestPlan version=\"1.2\" properties=\"5.0\" jmeter=\"5.6.3\"><hashTree>\n"
+                + "<TestPlan testname=\"Compare\" enabled=\"true\"/><hashTree>\n"
+                + "<ThreadGroup testname=\"TG\" enabled=\"true\"/><hashTree>\n"
+                + "  <TransactionController testname=\"TX\" enabled=\"true\"/><hashTree>\n"
+                + "    <HTTPSamplerProxy testname=\"Traffic Literal\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/traffic/test/v1/2436363</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"Traffic Var\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/traffic/info/v1/${dummy}</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"Method Changed\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/orders</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">POST</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "    <HTTPSamplerProxy testname=\"New Profile\" enabled=\"true\">\n"
+                + "      <stringProp name=\"HTTPSampler.path\">/api/v1/accounts/profile?id=1</stringProp>\n"
+                + "      <stringProp name=\"HTTPSampler.method\">GET</stringProp>\n"
+                + "    </HTTPSamplerProxy><hashTree/>\n"
+                + "  </hashTree>\n"
+                + "</hashTree></hashTree></hashTree></jmeterTestPlan>";
+
+        File fb = new File(tmp, "m-base.jmx");
+        File fc = new File(tmp, "m-cmp.jmx");
+        Files.write(fb.toPath(), baseXml.getBytes(StandardCharsets.UTF_8));
+        Files.write(fc.toPath(), cmpXml.getBytes(StandardCharsets.UTF_8));
+
+        Options opts = new Options();
+        opts.matchByNameWhenUnmatched = true; // simulate scoped TG/TX compare mode
+        CompareResult res = JmxCompare.compare(JmxScript.fromFile(fb), JmxScript.fromFile(fc), opts);
+
+        // /traffic/test/v1/${number} == /traffic/test/v1/2436363 -> MATCHED
+        SamplerDiff lit = findByRecordedName(res, "Traffic Literal");
+        assertNotNull(lit);
+        assertEquals(Status.MATCHED, lit.status);
+
+        // /traffic/info/v1/${number} == /traffic/info/v1/${dummy} -> MATCHED
+        SamplerDiff varPair = findByRecordedName(res, "Traffic Var");
+        assertNotNull(varPair);
+        assertEquals(Status.MATCHED, varPair.status);
+
+        // GET /api/v1/orders vs POST /api/v1/orders -> VALUE_CHANGED (Changed on both sides)
+        SamplerDiff methodDiff = findByRecordedName(res, "Method Changed");
+        assertNotNull(methodDiff);
+        assertEquals(Status.VALUE_CHANGED, methodDiff.status);
+        assertNotNull(methodDiff.enhanced);
+        assertNotNull(methodDiff.recorded);
+
+        // /api/v1/users/profile missing in compare must be REMOVED (NOT paired with /api/v1/accounts/profile)
+        assertEquals(1, res.removedApis);
+        assertEquals(1, res.addedApis);
+    }
 }

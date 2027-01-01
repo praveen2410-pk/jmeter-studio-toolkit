@@ -456,8 +456,9 @@ public final class JmxCompare {
         List<SamplerDef> eList = filterSamplers(enhanced.samplers, o.ignoreDisabled);
         List<SamplerDef> rList = filterSamplers(recorded.samplers, o.ignoreDisabled);
 
-        // Index recorded samplers by (method + exact basePath) and by method for O(1) lookup on large JMXs
+        // Index recorded samplers by (method + exact basePath), by normalized basePath, and by method
         Map<String, List<Integer>> exactIndex = new HashMap<String, List<Integer>>();
+        Map<String, List<Integer>> byPath = new HashMap<String, List<Integer>>();
         Map<String, List<Integer>> byMethod = new HashMap<String, List<Integer>>();
         List<Integer> exprRecordedIndices = new ArrayList<Integer>();
         String[] rNormPaths = new String[rList.size()];
@@ -467,6 +468,7 @@ public final class JmxCompare {
             rNormPaths[j] = rp;
             String exactKey = r.method + "|" + rp;
             addIndex(exactIndex, exactKey, j);
+            addIndex(byPath, rp, j);
             addIndex(byMethod, r.method, j);
             if (containsExpr(rp)) exprRecordedIndices.add(j);
         }
@@ -484,13 +486,23 @@ public final class JmxCompare {
                         candidates.add(new Candidate(i, j, scoreMatch(e, rList.get(j), i, j, 10000, o.skipCorrelated)));
                     }
                 }
+                // Same normalized path, different HTTP method -> highlight as CHANGED on both sides
+                List<Integer> samePathHits = byPath.get(ep);
+                if (samePathHits != null) {
+                    for (int j : samePathHits) {
+                        SamplerDef r = rList.get(j);
+                        if (!e.method.equalsIgnoreCase(r.method)) {
+                            candidates.add(new Candidate(i, j, scoreMatch(e, r, i, j, 6500, o.skipCorrelated)));
+                        }
+                    }
+                }
                 // Also allow matching if recorded side had ${...} in basePath
                 if (o.skipCorrelated) {
                     for (int j : exprRecordedIndices) {
                         SamplerDef r = rList.get(j);
-                        if (!e.method.equalsIgnoreCase(r.method)) continue;
                         if (matchTemplate(rNormPaths[j], ep, true) != null) {
-                            candidates.add(new Candidate(i, j, scoreMatch(e, r, i, j, 8000, true)));
+                            int base = e.method.equalsIgnoreCase(r.method) ? 8000 : 6000;
+                            candidates.add(new Candidate(i, j, scoreMatch(e, r, i, j, base, true)));
                         }
                     }
                 }
@@ -498,19 +510,20 @@ public final class JmxCompare {
                 // Pre-compile template once for this enhanced sampler
                 CompiledTemplate ct = (o.skipCorrelated && eHasExpr) ? compileTemplate(ep, true) : null;
                 boolean pureExpr = isPureExpr(ep);
-                List<Integer> pool = (o.skipCorrelated && containsExpr(e.method))
-                        ? allIndices(rList.size())
-                        : byMethod.get(e.method);
-                if (pool == null) continue;
-                for (int j : pool) {
+                for (int j = 0; j < rList.size(); j++) {
                     SamplerDef r = rList.get(j);
                     String rp = rNormPaths[j];
+                    boolean methodMatch = e.method.equalsIgnoreCase(r.method)
+                            || (o.skipCorrelated && containsExpr(e.method));
                     int base = -1;
                     if (ep.equals(rp)) {
-                        base = 10000;
+                        base = methodMatch ? 10000 : 6500;
                     } else if (ct != null && ct.match(rp) != null) {
                         if (pureExpr && !sameTransactionOrName(e, r)) continue;
-                        base = 8000;
+                        base = methodMatch ? 8000 : 6000;
+                    } else if (o.skipCorrelated && containsExpr(rp) && matchTemplate(rp, ep, true) != null) {
+                        if (isPureExpr(rp) && !sameTransactionOrName(e, r)) continue;
+                        base = methodMatch ? 8000 : 6000;
                     }
                     if (base > 0) {
                         candidates.add(new Candidate(i, j, scoreMatch(e, r, i, j, base, o.skipCorrelated)));
@@ -630,32 +643,22 @@ public final class JmxCompare {
                 || (containsExpr(rp) && matchTemplate(rp, ep, true) != null))) {
             return 5000;
         }
+        // Only treat paths as the same API when non-version segments match 1-to-1
+        // (with ${var} placeholders allowed on either side). This prevents missing
+        // endpoints from being falsely paired as CHANGED instead of REMOVED.
         List<String> s1 = pathCoreSegments(ep);
         List<String> s2 = pathCoreSegments(rp);
-        if (s1.isEmpty() || s2.isEmpty()) {
-            return (e.method.equalsIgnoreCase(r.method) && ep.equals(rp)) ? 4500 : -1;
+        if (s1.isEmpty() || s2.isEmpty() || s1.size() != s2.size()) {
+            return -1;
         }
-        int shared = 0;
-        for (String seg : s1) {
-            for (String oSeg : s2) {
-                if (seg.equalsIgnoreCase(oSeg) || (skipCorrelated && isWildcardMatch(seg, oSeg))) {
-                    shared++;
-                    break;
-                }
+        for (int i = 0; i < s1.size(); i++) {
+            String seg1 = s1.get(i);
+            String seg2 = s2.get(i);
+            if (!seg1.equalsIgnoreCase(seg2) && !(skipCorrelated && isWildcardMatch(seg1, seg2))) {
+                return -1;
             }
         }
-        int union = s1.size() + s2.size() - shared;
-        double sim = union == 0 ? 0.0 : ((double) shared) / union;
-        String last1 = s1.get(s1.size() - 1);
-        String last2 = s2.get(s2.size() - 1);
-        boolean lastMatch = last1.equalsIgnoreCase(last2) || (skipCorrelated && isWildcardMatch(last1, last2));
-        if (lastMatch && sim >= 0.65) {
-            return 4800;
-        }
-        if (e.method.equalsIgnoreCase(r.method) && sim >= 0.50 && hasSharedParamOrHeader(e, r)) {
-            return 4200;
-        }
-        return -1;
+        return e.method.equalsIgnoreCase(r.method) ? 5000 : 4500;
     }
 
     private static List<String> pathCoreSegments(String path) {
@@ -671,7 +674,7 @@ public final class JmxCompare {
     }
 
     private static boolean isWildcardMatch(String a, String b) {
-        return (containsExpr(a) && !containsExpr(b)) || (containsExpr(b) && !containsExpr(a));
+        return containsExpr(a) || containsExpr(b);
     }
 
     private static boolean hasSharedParamOrHeader(SamplerDef e, SamplerDef r) {
@@ -754,9 +757,12 @@ public final class JmxCompare {
         String ep = normalizePath(e.basePath);
         String rp = normalizePath(r.basePath);
         if (!ep.equals(rp)) {
-            List<String[]> captures = matchTemplate(ep, rp, true);
-            if (captures == null && o.skipCorrelated) {
-                captures = matchTemplate(rp, ep, true);
+            List<String[]> captures = null;
+            if (o.skipCorrelated) {
+                captures = matchTemplate(ep, rp, true);
+                if (captures == null) {
+                    captures = matchTemplate(rp, ep, true);
+                }
             }
             if (captures != null) {
                 for (String[] pair : captures) {
