@@ -179,4 +179,45 @@ class VariableInspectorSupportTest {
         assertEquals("${__Random(100000000000,999999999999,)}", builtIn.expression());
         assertEquals("Built-in", builtIn.usageText());
     }
+
+    @Test
+    void classifyKeepsOnlyStaticDefinitionsInParametersAndGroupsCorrelationStrictly() {
+        assertEquals(VariableInspectorDialog.Section.PARAMETERS,
+                VariableInspectorDialog.classify(com.studio.jmeter.vars.VariableIndex.Source.USER_DEFINED));
+        assertEquals(VariableInspectorDialog.Section.PARAMETERS,
+                VariableInspectorDialog.classify(com.studio.jmeter.vars.VariableIndex.Source.USER_PARAMETERS));
+        assertEquals(VariableInspectorDialog.Section.CSV,
+                VariableInspectorDialog.classify(com.studio.jmeter.vars.VariableIndex.Source.CSV));
+        assertEquals(VariableInspectorDialog.Section.PROPERTIES,
+                VariableInspectorDialog.classify(com.studio.jmeter.vars.VariableIndex.Source.PROPERTY));
+        assertEquals(VariableInspectorDialog.Section.SCRIPTS,
+                VariableInspectorDialog.classify(com.studio.jmeter.vars.VariableIndex.Source.JSR223));
+
+        assertEquals(VariableInspectorDialog.Section.CORRELATION,
+                VariableInspectorDialog.classify(com.studio.jmeter.vars.VariableIndex.Source.JSON));
+        assertEquals(VariableInspectorDialog.Section.CORRELATION,
+                VariableInspectorDialog.classify(com.studio.jmeter.vars.VariableIndex.Source.REGEX));
+        assertEquals(VariableInspectorDialog.Section.CORRELATION,
+                VariableInspectorDialog.classify(com.studio.jmeter.vars.VariableIndex.Source.BOUNDARY));
+        assertEquals(VariableInspectorDialog.Section.CORRELATION,
+                VariableInspectorDialog.classify(com.studio.jmeter.vars.VariableIndex.Source.XPATH));
+        assertEquals(VariableInspectorDialog.Section.CORRELATION,
+                VariableInspectorDialog.classify(com.studio.jmeter.vars.VariableIndex.Source.EXTRACTOR));
+        assertEquals(VariableInspectorDialog.Section.CORRELATION,
+                VariableInspectorDialog.classify(com.studio.jmeter.vars.VariableIndex.Source.FOREACH));
+
+        assertEquals(VariableInspectorDialog.Section.FUNCTIONS,
+                VariableInspectorDialog.classify(com.studio.jmeter.vars.VariableIndex.Source.COUNTER));
+        assertEquals(VariableInspectorDialog.Section.FUNCTIONS,
+                VariableInspectorDialog.classify(com.studio.jmeter.vars.VariableIndex.Source.GENERATOR));
+    }
+
+    @Test
+    void detectsCorrelationBaseAndDerivedNames() {
+        Set<String> corr = new HashSet<String>(Arrays.asList("authtoken", "orderid"));
+        assertTrue(VariableInspectorDialog.isLikelyCorrelationName("authToken", corr));
+        assertTrue(VariableInspectorDialog.isLikelyCorrelationName("authToken_1", corr));
+        assertTrue(VariableInspectorDialog.isLikelyCorrelationName("orderId_matchNr", corr));
+        assertFalse(VariableInspectorDialog.isLikelyCorrelationName("baseUrl", corr));
+    }
 }

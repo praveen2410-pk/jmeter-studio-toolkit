@@ -305,8 +305,20 @@ public final class VariableInspectorDialog extends JDialog {
         Map<String, List<Ref>> propRefs = ix.propRefsByName();
         Set<String> seenKeys = new LinkedHashSet<String>();
 
+        // First pass: collect correlation variable names so UDV placeholders or derived/undefined refs
+        // for correlated values never leak into the Parameters section.
+        Set<String> correlationNames = new LinkedHashSet<String>();
+        for (Def d : ix.defs) {
+            if (classify(d.source) == Section.CORRELATION) {
+                correlationNames.add(d.name.toLowerCase(java.util.Locale.ROOT));
+            }
+        }
+
         for (Def d : ix.defs) {
             Section sec = classify(d.source);
+            if (sec == Section.PARAMETERS && correlationNames.contains(d.name.toLowerCase(java.util.Locale.ROOT))) {
+                sec = Section.CORRELATION;
+            }
             boolean isProp = d.source == Source.PROPERTY;
             boolean isScript = d.source == Source.JSR223;
             boolean isCsv = d.source == Source.CSV;
@@ -332,12 +344,16 @@ public final class VariableInspectorDialog extends JDialog {
                     "(JMeter property)", Source.PROPERTY.label, rlist.size(), true, true, false, false, false));
         }
 
-        // Include undefined ${var} references under Parameters so user still sees unmapped variables
+        // Include undefined ${var} references in Correlation (if matching a correlation base name)
+        // or All Variables — never pollute Parameters with unmapped/dynamic references.
         for (String u : ix.undefined()) {
             List<Ref> rlist = refs.get(u);
             JMeterTreeNode firstNode = (rlist == null || rlist.isEmpty()) ? null : rlist.get(0).node;
             int cnt = rlist == null ? 0 : rlist.size();
-            allRows.add(new VarRow(Section.PARAMETERS, Source.USER_DEFINED, firstNode, u,
+            Section targetSec = isLikelyCorrelationName(u, correlationNames)
+                    ? Section.CORRELATION
+                    : Section.ALL;
+            allRows.add(new VarRow(targetSec, Source.USER_DEFINED, firstNode, u,
                     "", "Undefined reference", cnt, false, false, false, false, false));
         }
 
@@ -353,6 +369,17 @@ public final class VariableInspectorDialog extends JDialog {
         }
 
         applyFilters();
+    }
+
+    static boolean isLikelyCorrelationName(String name, Set<String> correlationNamesLower) {
+        if (name == null || correlationNamesLower == null || correlationNamesLower.isEmpty()) return false;
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        if (correlationNamesLower.contains(lower)) return true;
+        int us = lower.lastIndexOf('_');
+        if (us > 0) {
+            return correlationNamesLower.contains(lower.substring(0, us));
+        }
+        return false;
     }
 
     private static int countRefs(List<Ref> list) {
@@ -371,7 +398,7 @@ public final class VariableInspectorDialog extends JDialog {
         return total;
     }
 
-    private static Section classify(Source s) {
+    static Section classify(Source s) {
         switch (s) {
             case CSV: return Section.CSV;
             case JSON:
@@ -383,8 +410,14 @@ public final class VariableInspectorDialog extends JDialog {
                 return Section.CORRELATION;
             case PROPERTY: return Section.PROPERTIES;
             case JSR223: return Section.SCRIPTS;
-            case FUNCTION: return Section.FUNCTIONS;
-            default: return Section.PARAMETERS;
+            case FUNCTION:
+            case COUNTER:
+            case GENERATOR:
+                return Section.FUNCTIONS;
+            case USER_DEFINED:
+            case USER_PARAMETERS:
+            default:
+                return Section.PARAMETERS;
         }
     }
 

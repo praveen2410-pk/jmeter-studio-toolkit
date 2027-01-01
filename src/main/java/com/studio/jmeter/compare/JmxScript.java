@@ -431,15 +431,7 @@ public final class JmxScript {
 
     // ------------------------------------------------------------- .jmx XML file
     public static JmxScript fromFile(File file) throws Exception {
-        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
-        dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
-        dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-        dbf.setIgnoringComments(true);
-        DocumentBuilder db = dbf.newDocumentBuilder();
-        Document doc;
-        try (InputStream in = Files.newInputStream(file.toPath())) {
-            doc = db.parse(in);
-        }
+        Document doc = parseJmxDocument(file);
         Element root = doc.getDocumentElement();
         List<SamplerDef> out = new ArrayList<SamplerDef>();
         Map<String, String> udv = new LinkedHashMap<String, String>();
@@ -448,6 +440,71 @@ public final class JmxScript {
             walkHashTree(topHashTree, "", 0, new int[]{0}, "", "", false, new ScopeDefaults(), out, udv);
         }
         return new JmxScript(file.getName(), out, udv);
+    }
+
+    static Document parseJmxDocument(File file) throws Exception {
+        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+        dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        dbf.setIgnoringComments(true);
+        DocumentBuilder db = dbf.newDocumentBuilder();
+        try (InputStream in = Files.newInputStream(file.toPath())) {
+            return db.parse(in);
+        } catch (org.xml.sax.SAXParseException saxEx) {
+            String raw = new String(Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            String cleaned = sanitizeInvalidXmlChars(raw);
+            if (cleaned.equals(raw)) throw saxEx;
+            return db.parse(new org.xml.sax.InputSource(new java.io.StringReader(cleaned)));
+        }
+    }
+
+    /**
+     * Strips UTF-8 BOM, raw XML 1.0 illegal control characters, and illegal numeric character
+     * references such as &#x0;, &#x00;, &#0;, &#x1;-&#x8;, &#xB;, &#xC;, &#xE;-&#x1F;.
+     */
+    static String sanitizeInvalidXmlChars(String xml) {
+        if (xml == null || xml.isEmpty()) return "";
+        int start = xml.charAt(0) == '\uFEFF' ? 1 : 0;
+        StringBuilder sb = new StringBuilder(xml.length() - start);
+        int len = xml.length();
+        for (int i = start; i < len; i++) {
+            char c = xml.charAt(i);
+            if (c == '&' && i + 2 < len && xml.charAt(i + 1) == '#') {
+                int semi = xml.indexOf(';', i + 2);
+                if (semi > i + 2 && semi - i <= 12) {
+                    String numPart = xml.substring(i + 2, semi);
+                    int cp = parseNumericEntityCodePoint(numPart);
+                    if (cp >= 0 && !isValidXml10CodePoint(cp)) {
+                        i = semi;
+                        continue;
+                    }
+                }
+            }
+            if (isValidXml10CodePoint(c)) {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static int parseNumericEntityCodePoint(String numPart) {
+        if (numPart == null || numPart.isEmpty()) return -1;
+        try {
+            if (numPart.charAt(0) == 'x' || numPart.charAt(0) == 'X') {
+                if (numPart.length() == 1) return -1;
+                return Integer.parseInt(numPart.substring(1), 16);
+            }
+            return Integer.parseInt(numPart, 10);
+        } catch (NumberFormatException ignore) {
+            return -1;
+        }
+    }
+
+    private static boolean isValidXml10CodePoint(int cp) {
+        return cp == 0x9 || cp == 0xA || cp == 0xD
+                || (cp >= 0x20 && cp <= 0xD7FF)
+                || (cp >= 0xE000 && cp <= 0xFFFD)
+                || (cp >= 0x10000 && cp <= 0x10FFFF);
     }
 
     private static void walkHashTree(Element hashTree, String prefix, int tgId, int[] tgCounter,
